@@ -13,7 +13,7 @@ filelock==4.2.10
 openai==3.51.0
 google-genai==3.3.0
 pystray==0.19.5
-pillow==12.3.0
+pillow==13.0.0
 # The app window (desktop_window.py). On Windows it drives WebView2 through .NET (pythonnet); on
 # macOS it uses WKWebView through pyobjc, which pystray already brings in.
 pywebview==6.2.1

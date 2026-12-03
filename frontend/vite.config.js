@@ -1,9 +1,10 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { CSS_TARGET, oldWebKitCssCheck } from './scripts/cssCompat.js'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), oldWebKitCssCheck()],
   server: {
     // LicenseModal imports the LICENSE file at the repo root, outside this folder.
     fs: { allow: ['..'] },
@@ -31,5 +32,7 @@ export default defineConfig({
   build: {
     outDir: '../backend/static',
     emptyOutDir: true,
+    // CSS that the Mac app's system WebKit can read on older macOS (scripts/cssCompat.js).
+    cssTarget: CSS_TARGET,
   },
 })

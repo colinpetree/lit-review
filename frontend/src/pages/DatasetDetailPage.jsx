@@ -329,7 +329,8 @@ export default function DatasetDetailPage() {
 
   // The jobs working on this dataset, newest last. The live list is newer than the dataset's own copy.
   const mine = myJobs
-  const latestOf = (kind) => mine.filter((j) => j.kind === kind).at(-1) ?? null
+  // slice(-1)[0], not at(-1): Safari before 15.4 (the Mac app on older macOS) has no Array.at.
+  const latestOf = (kind) => mine.filter((j) => j.kind === kind).slice(-1)[0] ?? null
   const searchJob = latestOf('dataset_search') ?? (dataset.pending ? dataset.job : null)
   const refreshJob = latestOf('dataset_refresh')
   const lookupJob = latestOf('find_abstracts')

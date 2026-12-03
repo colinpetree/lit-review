@@ -207,7 +207,8 @@ export default function RunResultsPage() {
 
   // Grading is going on (or waiting its turn) in the background. The live job list is newer than the
   // run's own copy of its state, which is refreshed a moment after a job starts or ends.
-  const liveJob = jobs.filter((j) => j.run_id === run.id && j.kind === 'run_score' && isActiveJob(j)).at(-1)
+  // slice(-1)[0], not at(-1): Safari before 15.4 (the Mac app on older macOS) has no Array.at.
+  const liveJob = jobs.filter((j) => j.run_id === run.id && j.kind === 'run_score' && isActiveJob(j)).slice(-1)[0]
   const job = liveJob ?? (isWorking(run) ? run.job : null)
   const working = Boolean(job)
   const done = job?.progress?.done ?? Math.max(run.results.length - run.remaining, 0)

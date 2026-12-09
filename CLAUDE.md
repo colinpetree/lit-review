@@ -303,6 +303,10 @@ against real copies on spare ports works well.
   key concepts, never a bare generic term, no boolean syntax since the sources differ), and each
   query keeps its top `search_limit` (50, 100 default, 200 or 500; `search_sources.
   SEARCH_LIMIT_CHOICES`, mirrored in `lib/searchLimit.js`) from each source, ranked by relevance.
+  Users never see that number as a paper count: New Dataset calls it **Dataset size** (Narrow,
+  Standard, Broad, Very broad) and shows an estimated range for the sources ticked
+  (`estimateDatasetSize`: the limit times the sources, up to that times `MAX_QUERIES_PER_SEARCH`,
+  which mirrors `llm.expand_query`'s n=4), since a per-search number read as the dataset's size.
   The limit is stored on the dataset (`dataset.search_limit`, NULL on older ones, treated as the
   default), is part of reusing an identical search and of the search lock and kept-searches key,
   and the "check for new papers" uses the dataset's own. **Never read a source to the end**:
@@ -421,7 +425,8 @@ against real copies on spare ports works well.
   database stamped higher than the code (`DatabaseTooNew`) is refused. (Version 3 added
   `dataset.last_refresh`; 4 added `paper.is_retracted`, `paper.work_type` and
   `analysis_run.include_retracted`; 5 added `dataset.search_limit`; 6 added
-  `paper.abstract_answered`; 7 added `analysis_run.max_usd`; 8 added the `job` table and `dataset.pending`; 9 added `analysis_run.limit_step`.) Foreign keys are enforced.
+  `paper.abstract_answered`; 7 added `analysis_run.max_usd`; 8 added the `job` table and `dataset.pending`; 9 added `analysis_run.limit_step`; 10 added the
+  `dataset_paper_source` table, backfilled once on upgrade by `_backfill_paper_sources`.) Foreign keys are enforced.
   Papers without a DOI match on `paper.title_key` (`title_match.title_key`: markup, accents, case
   and punctuation ignored, `+` and `#` kept) plus year; it is stored, so a change to that rule
   needs a version bump and re-backfill. `get_or_create_papers` inserts a whole search in one
@@ -481,6 +486,17 @@ against real copies on spare ports works well.
 
 Datasets and analysis runs are separate on purpose (PLAN.md, "Data model (Phase 3)"):
 
+- **Which source found a paper is per dataset** (`dataset_paper_source`, one row per source), not
+  `paper.source` (only the first source that ever found it, in any dataset, and Elsevier's says
+  "scopus"). `app._run_searches` puts `found_in` (the search source ids that kept it) on each
+  candidate, as copies since `_SEARCH_CACHE` holds the originals; `complete_dataset`,
+  `save_retrieved_dataset` and `save_refresh` (new papers only) store it. `get_dataset_papers` and
+  `get_run_results` (every source across the run's datasets) return it as `found_in`; it is left
+  out of other paper responses so an edit's response never clears it. Datasets from before version
+  10 that searched one source were backfilled; ones that searched several have no rows (never
+  recorded, so never guessed). The pages show it on each card (`PaperSources`), filter on it
+  (`filter.source`, offered by `PaperFilterBar` when 2+ sources are present) and the CSV export's
+  `source` column lists it.
 - `paper` is deduped globally (by DOI, else title+year). A `dataset` is a retrieved pool
   (verbose query + LLM-expanded queries + year range) linked via `dataset_paper`, where
   exclusion is a soft `excluded_at`. A dataset's short `name` (2-4 words) is written by the

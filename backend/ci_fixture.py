@@ -61,13 +61,17 @@ def build(data_dir):
     first = db.create_dataset(
         "Thermal transport in suspended graphene ribbons", ["graphene thermal conductivity", "phonon transport ribbons"],
         from_date="2020-01-01", to_date="2025-12-31", name="Graphene thermal transport", search_limit=100,
+        sources=["openalex", "pubmed"],
     )
-    db.add_papers_to_dataset(first, db.get_or_create_papers(papers_a))
+    # Two sources, with papers 3 and 4 found by both, so the source labels and filter show.
+    ids_a = db.get_or_create_papers(papers_a)
+    db.add_papers_to_dataset(first, ids_a[:4], sources=["openalex"])
+    db.add_papers_to_dataset(first, ids_a[2:], sources=["pubmed"])
     second = db.create_dataset(
         "Soil microbiome diversity under drought", ["soil microbiome drought diversity"],
         from_date="2021-01-01", to_date="2025-12-31", name="Soil microbiome drought", search_limit=100,
     )
-    db.add_papers_to_dataset(second, db.get_or_create_papers(papers_b))
+    db.add_papers_to_dataset(second, db.get_or_create_papers(papers_b), sources=["openalex"])
     trashed = db.create_dataset(
         "A dataset that starts in Deleted Items", ["deleted dataset query"], name="Deleted sample dataset",
     )
@@ -107,6 +111,9 @@ def build(data_dir):
         },
         "paper": {"id": best, "title": next(p["title"] for p in scored if p["id"] == best)},
         "retracted_title": papers_a[2]["title"],
+        # In the first dataset: found by OpenAlex only, and by PubMed only.
+        "openalex_only_title": papers_a[0]["title"],
+        "pubmed_only_title": papers_a[5]["title"],
     }
 
 

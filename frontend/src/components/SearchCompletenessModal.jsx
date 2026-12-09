@@ -1,6 +1,7 @@
 import Modal from './Modal'
 import { sourceLabel } from '../lib/paperSources'
 import { formatDateTime } from '../lib/format'
+import { sizeName } from '../lib/searchLimit'
 import { groupBySource, hitsText, summarizeRetrieval } from '../lib/retrieval'
 
 // One search (or one check for new papers): each source with its queries and how many papers
@@ -46,8 +47,11 @@ export default function SearchCompletenessModal({ dataset, onClose }) {
       <div className="mt-4 flex max-h-[70vh] flex-col gap-5 overflow-y-auto pr-1 text-sm text-gray-700">
         {dataset.search_limit ? (
           <div>
-            <h3 className="text-sm font-medium text-gray-500">Papers kept per search</h3>
-            <p className="mt-1">The {dataset.search_limit} most relevant papers from each source and query.</p>
+            <h3 className="text-sm font-medium text-gray-500">Dataset size</h3>
+            <p className="mt-1">
+              {sizeName(dataset.search_limit) ? `${sizeName(dataset.search_limit)}: the` : 'The'}{' '}
+              {dataset.search_limit} most relevant papers from each source and query.
+            </p>
           </div>
         ) : null}
 

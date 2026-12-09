@@ -51,6 +51,17 @@ def empty_search_cache():
 
 
 @pytest.fixture(autouse=True)
+def jobs_can_run():
+    """The "stop every job" switch (jobs.stop sets it, as quitting the app does) must not carry
+    over: a job queued in a later test would end at once as "closed before this finished"."""
+    import jobs
+
+    jobs._stop_all.clear()
+    yield
+    jobs._stop_all.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_retry_waits(monkeypatch):
     """A page that failed for a passing reason is asked again at once, so a test of that
     does not sit through the real waits."""

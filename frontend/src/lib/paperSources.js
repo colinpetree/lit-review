@@ -22,3 +22,10 @@ export function sourceLabel(id) {
 export function sourceIcon(id) {
   return PAPER_SOURCES.find((s) => s.id === id)?.icon
 }
+
+// Source ids without repeats, in the order the sources are listed (unknown ids last).
+export function sortSourceIds(ids) {
+  const order = PAPER_SOURCES.map((s) => s.id)
+  const rank = (id) => (order.includes(id) ? order.indexOf(id) : order.length)
+  return [...new Set(ids)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+}

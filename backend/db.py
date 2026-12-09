@@ -42,9 +42,13 @@ _LOCK = threading.Lock()
 # 7 = analysis_run.max_usd.
 # 8 = the job table (background work) and dataset.pending (a dataset whose search has not
 # finished).
-# 9 = analysis_run.limit_step. A database stamped higher than this was made by a newer version
-# and is not opened.
-SCHEMA_VERSION = 9
+# 9 = analysis_run.limit_step.
+# 10 = the dataset_paper_source table (which sources found each paper, per dataset). A database
+# stamped higher than this was made by a newer version and is not opened.
+SCHEMA_VERSION = 10
+
+# The version that added dataset_paper_source: a database older than this is backfilled once.
+_PAPER_SOURCES_VERSION = 10
 
 # What a job the user stopped says (set by jobs.JobContext.check). Here, not in jobs.py, because
 # _migrate rewrites older wordings to it and jobs.py imports this module.
@@ -97,6 +101,17 @@ CREATE TABLE IF NOT EXISTS dataset_paper (
     added_at TEXT NOT NULL,
     excluded_at TEXT,
     PRIMARY KEY (dataset_id, paper_id)
+);
+
+-- Which of a dataset's sources found each of its papers (one row per source). Per dataset, not
+-- on the paper: the same paper can come from PubMed in one dataset and OpenAlex in another, and
+-- paper.source is only the first source that ever found it. Datasets from before this table
+-- that searched more than one source have no rows (it was never recorded).
+CREATE TABLE IF NOT EXISTS dataset_paper_source (
+    dataset_id INTEGER NOT NULL REFERENCES dataset(id),
+    paper_id INTEGER NOT NULL REFERENCES paper(id),
+    source TEXT NOT NULL,
+    PRIMARY KEY (dataset_id, paper_id, source)
 );
 
 CREATE TABLE IF NOT EXISTS analysis_run (
@@ -457,6 +472,25 @@ def _create_indexes(conn):
     conn.commit()
 
 
+def _backfill_paper_sources(conn):
+    """Record the source of every paper in a dataset that searched one source only, once, for
+    a database from before dataset_paper_source. That is exact: its searches and checks only
+    ever used that source. A dataset that searched several is left without rows, since which
+    of them found each paper was never recorded (paper.source is the first source that ever
+    found the paper, in any dataset, so it would be a guess). Deleted datasets are included:
+    they can be restored. Caller commits."""
+    rows = conn.execute("SELECT id, sources FROM dataset").fetchall()
+    for row in rows:
+        sources = _dataset_sources(row["sources"])
+        if not isinstance(sources, list) or len(sources) != 1 or not isinstance(sources[0], str):
+            continue
+        conn.execute(
+            "INSERT OR IGNORE INTO dataset_paper_source (dataset_id, paper_id, source) "
+            "SELECT dataset_id, paper_id, ? FROM dataset_paper WHERE dataset_id = ?",
+            (sources[0], row["id"]),
+        )
+
+
 def _keep_copy_before_upgrade(conn, old_version):
     """Copy the database (as it is, before any migration touches it) next to the
     original, once, so the first launch after an upgrade can never cost the user
@@ -497,6 +531,8 @@ def _ensure_ready():
                 _keep_copy_before_upgrade(conn, version)
             conn.executescript(_SCHEMA)
             _migrate(conn)
+            if version < _PAPER_SOURCES_VERSION:
+                _backfill_paper_sources(conn)
             _create_indexes(conn)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -686,6 +722,11 @@ def _paper_row_to_dict(row):
     # for the same reason.
     if "read_at" in row.keys():
         paper["read"] = row["read_at"] is not None
+    # Which sources found the paper for this dataset (or this run's datasets): read only
+    # through get_dataset_papers and get_run_results. Left out otherwise, so a paper edit's
+    # response does not clear the labels the page shows.
+    if "found_in" in row.keys():
+        paper["found_in"] = sorted(set(row["found_in"].split(","))) if row["found_in"] else []
     return paper
 
 
@@ -921,6 +962,7 @@ def complete_dataset(dataset_id, candidates, retrieval):
             return False
         paper_ids = [_get_or_create_paper(conn, candidate) for candidate in candidates]
         _insert_dataset_papers(conn, dataset_id, paper_ids)
+        _insert_candidate_sources(conn, dataset_id, paper_ids, candidates)
         conn.execute(
             "UPDATE dataset SET pending = 0, retrieval = ? WHERE id = ?",
             (json.dumps(retrieval) if retrieval is not None else None, dataset_id),
@@ -964,6 +1006,7 @@ def save_retrieved_dataset(
         _insert_llm_call(conn, "query_expansion", usage.provider, usage.model, usage, dataset_id=dataset_id)
         paper_ids = [_get_or_create_paper(conn, candidate) for candidate in candidates]
         _insert_dataset_papers(conn, dataset_id, paper_ids)
+        _insert_candidate_sources(conn, dataset_id, paper_ids, candidates)
         conn.commit()
         return dataset_id
 
@@ -976,6 +1019,22 @@ def _insert_dataset_papers(conn, dataset_id, paper_ids):
     )
 
 
+def _insert_paper_sources(conn, dataset_id, paper_id, sources):
+    """Record that these source ids found the paper for this dataset (kept if already there)."""
+    conn.executemany(
+        "INSERT OR IGNORE INTO dataset_paper_source (dataset_id, paper_id, source) VALUES (?, ?, ?)",
+        [(dataset_id, paper_id, source) for source in sources if isinstance(source, str) and source],
+    )
+
+
+def _insert_candidate_sources(conn, dataset_id, paper_ids, candidates):
+    """Each candidate's `found_in` (the search source ids that kept it, set by
+    app._run_searches), for the paper row it was saved as. Never `result["source"]`: Elsevier's
+    results say "scopus", and it is the first source of the merged copy, not all of them."""
+    for paper_id, candidate in zip(paper_ids, candidates):
+        _insert_paper_sources(conn, dataset_id, paper_id, candidate.get("found_in") or [])
+
+
 def save_refresh(dataset_id, candidates, refresh):
     """Add what a "check for new papers" found to the dataset, as one unit: the papers
     (in the shape openalex._work_to_result() returns), their membership, and the
@@ -986,6 +1045,7 @@ def save_refresh(dataset_id, candidates, refresh):
     with _LOCK, closing(_connect()) as conn:
         now = _now()
         new_ids = []
+        new = set()
         for candidate in candidates:
             paper_id = _get_or_create_paper(conn, candidate)
             cur = conn.execute(
@@ -994,6 +1054,11 @@ def save_refresh(dataset_id, candidates, refresh):
             )
             if cur.rowcount:
                 new_ids.append(paper_id)
+                new.add(paper_id)
+            # Only for papers new to the dataset (the check already dropped held ones, see
+            # app._keep_new); a paper listed twice under different keys gets both copies' sources.
+            if paper_id in new:
+                _insert_paper_sources(conn, dataset_id, paper_id, candidate.get("found_in") or [])
         record = {**refresh, "at": now, "new_count": len(new_ids)}
         conn.execute("UPDATE dataset SET last_refresh = ? WHERE id = ?", (json.dumps(record), dataset_id))
         conn.commit()
@@ -1054,9 +1119,14 @@ def known_in_dataset(dataset_id, results):
     return {k for k, paper_id in merged_into.items() if paper_id in held}
 
 
-def add_papers_to_dataset(dataset_id, paper_ids):
+def add_papers_to_dataset(dataset_id, paper_ids, sources=None):
+    """Add papers to a dataset directly (sample data and tests; searches use
+    complete_dataset and save_refresh). `sources`, if given, is the source ids recorded as
+    having found every one of them."""
     with _LOCK, closing(_connect()) as conn:
         _insert_dataset_papers(conn, dataset_id, paper_ids)
+        for paper_id in paper_ids:
+            _insert_paper_sources(conn, dataset_id, paper_id, sources or [])
         conn.commit()
 
 
@@ -1142,7 +1212,9 @@ def get_dataset(dataset_id, include_deleted=False):
 
 def get_dataset_papers(dataset_id, include_excluded=False):
     query = """
-        SELECT p.*, dp.paper_id, dp.excluded_at, dp.added_at
+        SELECT p.*, dp.paper_id, dp.excluded_at, dp.added_at,
+               (SELECT group_concat(s.source) FROM dataset_paper_source s
+                 WHERE s.dataset_id = dp.dataset_id AND s.paper_id = dp.paper_id) AS found_in
         FROM dataset_paper dp
         JOIN paper p ON p.id = dp.paper_id
         WHERE dp.dataset_id = ?
@@ -1542,7 +1614,12 @@ def get_run_results(run_id):
         rows = conn.execute(
             """
             SELECT p.*, ar.paper_id, ar.rationale, ar.score, ar.relevance,
-                   (pe.id IS NOT NULL) AS is_example
+                   (pe.id IS NOT NULL) AS is_example,
+                   -- Every source that found it in any of the run's datasets.
+                   (SELECT group_concat(DISTINCT s.source)
+                      FROM analysis_run_dataset ard
+                      JOIN dataset_paper_source s ON s.dataset_id = ard.dataset_id
+                     WHERE ard.run_id = ar.run_id AND s.paper_id = ar.paper_id) AS found_in
             FROM analysis_result ar
             JOIN paper p ON p.id = ar.paper_id
             JOIN analysis_run run ON run.id = ar.run_id
@@ -2345,6 +2422,7 @@ def purge_from_trash(kind, item_id):
             paper_ids = [r[0] for r in conn.execute("SELECT paper_id FROM dataset_paper WHERE dataset_id = ?", (item_id,))]
             conn.execute("UPDATE llm_call SET dataset_id = NULL WHERE dataset_id = ?", (item_id,))
             conn.execute("DELETE FROM job WHERE dataset_id = ?", (item_id,))
+            conn.execute("DELETE FROM dataset_paper_source WHERE dataset_id = ?", (item_id,))
             conn.execute("DELETE FROM dataset_paper WHERE dataset_id = ?", (item_id,))
             conn.execute("DELETE FROM dataset WHERE id = ?", (item_id,))
         elif kind == "prompt":

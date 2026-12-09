@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EMPTY_PAPER_FILTER, filterPapers, isPaperFilterActive, sortPapers } from './paperFilter'
+import { EMPTY_PAPER_FILTER, filterPapers, isPaperFilterActive, paperSourcesIn, sortPapers } from './paperFilter'
 
 const filter = (patch) => ({ ...EMPTY_PAPER_FILTER, ...patch })
 
@@ -55,6 +55,31 @@ describe('new papers', () => {
 
   it('shows everything when off', () => {
     expect(ids(filterPapers(marked, filter()))).toEqual([1, 2, 3])
+  })
+})
+
+describe('paper sources', () => {
+  const found = [
+    { id: 1, title: 'Both', authors: [], found_in: ['pubmed', 'openalex'] },
+    { id: 2, title: 'Scopus only', authors: [], found_in: ['elsevier'] },
+    { id: 3, title: 'Not recorded', authors: [], found_in: [] },
+    { id: 4, title: 'Missing', authors: [] },
+  ]
+
+  it('keeps only the papers that source found', () => {
+    expect(ids(filterPapers(found, filter({ source: 'openalex' })))).toEqual([1])
+    expect(ids(filterPapers(found, filter({ source: 'elsevier' })))).toEqual([2])
+    expect(isPaperFilterActive(filter({ source: 'pubmed' }))).toBe(true)
+  })
+
+  it('shows everything, unknown sources included, for all', () => {
+    expect(ids(filterPapers(found, filter()))).toEqual([1, 2, 3, 4])
+  })
+
+  it('lists the sources present once each, in the order sources are listed', () => {
+    expect(paperSourcesIn(found)).toEqual(['pubmed', 'openalex', 'elsevier'])
+    expect(paperSourcesIn([])).toEqual([])
+    expect(paperSourcesIn(undefined)).toEqual([])
   })
 })
 

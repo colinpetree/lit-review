@@ -257,11 +257,6 @@ class TestResumePastTheLimit:
     make_run = TestSpendingLimit.make_run
     dollar_a_chunk = TestSpendingLimit.dollar_a_chunk
 
-    @pytest.fixture(autouse=True)
-    def jobs_can_run(self):
-        # A test elsewhere may leave the "stop every job" switch set (as quitting does).
-        jobs_module._stop_all.clear()
-
     def resume(self, client, run_id, extend=True):
         return client.post("/api/jobs", json={"kind": "run_score", "run_id": run_id, "extend_limit": extend})
 

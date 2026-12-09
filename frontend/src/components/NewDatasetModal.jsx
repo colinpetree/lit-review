@@ -13,7 +13,7 @@ import { getPubMedEnabled } from '../lib/pubmedSetting'
 import { DEFAULT_SOURCES, PAPER_SOURCES } from '../lib/paperSources'
 import { MODELS_BY_PROVIDER } from '../lib/models'
 import { loadDiscoverSettings, saveDiscoverSettings } from '../lib/discoverSettings'
-import { SEARCH_LIMIT_OPTIONS, normalizeSearchLimit } from '../lib/searchLimit'
+import { datasetSizeOptions, estimateText, normalizeSearchLimit } from '../lib/searchLimit'
 import Combobox from './Combobox'
 import { dateBounds, dateRangeError } from '../lib/dateRange'
 
@@ -42,7 +42,7 @@ export default function NewDatasetModal({ onClose }) {
   const [question, setQuestion] = useState('')
   const [sources, setSources] = useState(remembered.sources?.length ? remembered.sources : DEFAULT_SOURCES)
   const [sourcesEdited, setSourcesEdited] = useState(false)
-  // How many of the most relevant papers each search keeps (per query and source).
+  // The dataset size: how many of the most relevant papers each search keeps (per query and source).
   const [searchLimit, setSearchLimit] = useState(() => normalizeSearchLimit(remembered.searchLimit))
   // Each end of the publication dates is typed as a year or a full date.
   const [fromDate, setFromDate] = useState('')
@@ -78,6 +78,8 @@ export default function NewDatasetModal({ onClose }) {
     return source && isSourceAvailable(source, providers, pubmedEnabled)
   })
   const activeSources = usableSources.length || !providers || sourcesEdited ? usableSources : DEFAULT_SOURCES
+  // Shown under the size choice, since the list's own hints are seen only while it is open.
+  const sizeEstimate = estimateText(searchLimit, activeSources.length)
 
   const runDiscovery = async (e) => {
     e.preventDefault()
@@ -123,7 +125,7 @@ export default function NewDatasetModal({ onClose }) {
   return (
     <Modal title="New Dataset" onClose={requestClose} busy={loading} closeOnBackdrop={false} closeOnEscape={false} wide scroll>
       <p className="mt-2 text-sm text-gray-600">
-        Write a sentence describing the topic you want to find research papers about. Choose the databases you want to search and the AI model to process your sentence with. This will create a dataset of papers with abstracts associated with your search.
+        Collect research papers on a topic. You can evaluate them in the next step.
       </p>
       <div className="mt-4">
         <form onSubmit={runDiscovery} className="flex flex-col gap-4">
@@ -175,20 +177,21 @@ export default function NewDatasetModal({ onClose }) {
           </div>
 
           <div>
-            <span className="block text-sm font-medium text-gray-700">Papers kept per search</span>
+            <span className="block text-sm font-medium text-gray-700">Dataset size</span>
             <div className="mt-1 max-w-xs">
               <Combobox
-                options={SEARCH_LIMIT_OPTIONS}
+                options={datasetSizeOptions(activeSources.length)}
                 value={searchLimit}
                 onChange={setSearchLimit}
-                placeholder="Papers kept per search"
+                placeholder="Dataset size"
                 searchable={false}
               />
             </div>
-            <p className="mt-1 text-xs text-gray-400">
-              Each search keeps this many of the most relevant papers from each source. Keep the topic narrow:
-              you can combine several datasets when you evaluate.
-            </p>
+            {sizeEstimate ? (
+              <p className="mt-1 text-sm text-gray-600">
+                Expect {sizeEstimate} from {activeSources.length} source{activeSources.length === 1 ? '' : 's'}.
+              </p>
+            ) : null}
           </div>
 
           <div>
@@ -222,10 +225,6 @@ export default function NewDatasetModal({ onClose }) {
                 ? 'Starting…'
                 : 'Search for Papers'}
           </button>
-          <p className="text-xs text-gray-400">
-            The search runs in the background. You can close this window and keep using Lit Review; the dataset
-            appears in the list and shows when it is done.
-          </p>
         </form>
       </div>
       {confirmingDiscard ? (

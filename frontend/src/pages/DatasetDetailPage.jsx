@@ -5,7 +5,14 @@ import Spinner, { StageIndicator } from '../components/Spinner'
 import PaperCard from '../components/PaperCard'
 import PaperFilterBar from '../components/PaperFilterBar'
 import InfiniteList from '../components/InfiniteList'
-import { DEFAULT_PAPER_SORT, EMPTY_PAPER_FILTER, filterPapers, isPaperFilterActive, sortPapers } from '../lib/paperFilter'
+import {
+  DEFAULT_PAPER_SORT,
+  EMPTY_PAPER_FILTER,
+  filterPapers,
+  isPaperFilterActive,
+  paperSourcesIn,
+  sortPapers,
+} from '../lib/paperFilter'
 import DatasetMenu from '../components/DatasetMenu'
 import ModelBadge from '../components/ModelBadge'
 import useConfiguredProviders from '../lib/useConfiguredProviders'
@@ -289,6 +296,7 @@ export default function DatasetDetailPage() {
   const papers = dataset?.papers
   const sortedPapers = useMemo(() => (papers ? sortPapers(papers, sort) : []), [papers, sort])
   const visiblePapers = useMemo(() => filterPapers(sortedPapers, filter), [sortedPapers, filter])
+  const paperSources = useMemo(() => paperSourcesIn(papers), [papers])
   const datasetId = dataset?.id
   const exportItems = useMemo(() => {
     const included = sortedPapers.filter((p) => !p.excluded)
@@ -683,6 +691,7 @@ export default function DatasetDetailPage() {
             <PaperFilterBar
               filter={filter}
               onChange={setFilter}
+              sources={paperSources}
               shown={visiblePapers.length}
               total={dataset.papers.length}
               sort={sort}

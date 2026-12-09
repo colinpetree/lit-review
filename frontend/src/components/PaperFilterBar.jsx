@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import Combobox from './Combobox'
 import { EMPTY_PAPER_FILTER, PAPER_SORT_OPTIONS, isPaperFilterActive } from '../lib/paperFilter'
+import { sortSourceIds, sourceIcon, sourceLabel } from '../lib/paperSources'
 
 const digitsOnly = (value) => value.replace(/\D/g, '')
 
@@ -49,7 +50,8 @@ const DEFAULT_SORT_OPTIONS = withIcons(PAPER_SORT_OPTIONS)
 // when onSortChange is given, a sort picker (sortOptions defaults to the
 // dataset sorts; pass a constant list). shown/total are the filtered and
 // unfiltered paper counts, used for the "Showing X of Y" line while a filter
-// is active. showRelevance (run results only) adds the relevance filter.
+// is active. showRelevance (run results only) adds the relevance filter. sources is the paper
+// source ids found among the papers (paperSourcesIn): with two or more, a source filter is offered.
 export default function PaperFilterBar({
   filter,
   onChange,
@@ -60,6 +62,7 @@ export default function PaperFilterBar({
   sortOptions,
   showRelevance,
   showNew,
+  sources,
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
@@ -80,6 +83,19 @@ export default function PaperFilterBar({
 
   const active = isPaperFilterActive(filter)
   const sortChoices = useMemo(() => (sortOptions ? withIcons(sortOptions) : DEFAULT_SORT_OPTIONS), [sortOptions])
+  // The source chosen stays listed even if no paper has it any more, so it can be seen and changed.
+  const selectedSource = filter.source ?? 'all'
+  const sourceIds = useMemo(
+    () => sortSourceIds([...(sources || []), ...(selectedSource !== 'all' ? [selectedSource] : [])]),
+    [sources, selectedSource]
+  )
+  const sourceOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All', icon: Book },
+      ...sourceIds.map((id) => ({ value: id, label: sourceLabel(id), icon: sourceIcon(id) })),
+    ],
+    [sourceIds]
+  )
 
   return (
     <div className="mt-4">
@@ -133,6 +149,18 @@ export default function PaperFilterBar({
                   searchable={false}
                 />
               </div>
+              {sourceIds.length >= 2 || selectedSource !== 'all' ? (
+                <div className="mt-3 text-sm text-gray-700">
+                  <span className="mb-1 block">Paper source</span>
+                  <Combobox
+                    options={sourceOptions}
+                    value={selectedSource}
+                    onChange={(source) => onChange({ ...filter, source })}
+                    placeholder="All"
+                    searchable={false}
+                  />
+                </div>
+              ) : null}
               {showRelevance ? (
                 <div className="mt-3 text-sm text-gray-700">
                   <span className="mb-1 block">Relevance</span>

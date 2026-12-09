@@ -1,5 +1,5 @@
 // What the New Dataset form remembers between visits: the paper sources, the
-// papers kept per search and the AI model from the last run. The topic and the year range are deliberately
+// dataset size (searchLimit) and the AI model from the last run. The topic and the year range are deliberately
 // not remembered, since they're different every time. Kept in this browser's
 // localStorage, which can be missing or throw (private window, blocked site
 // data), so every access is guarded and the form just uses its defaults.

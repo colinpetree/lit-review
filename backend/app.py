@@ -1014,7 +1014,8 @@ def _refresh_cap(dataset_row):
 
 def _run_searches(queries, sources, from_date, to_date, limit, unit=None, on_progress=None, keep_new=None):
     """Run every query against every selected source. Returns (candidates, retrieval,
-    used): the papers (deduplicated), how complete each search was (one entry per source
+    used): the papers (deduplicated, each with `found_in`, the ids of the sources that kept
+    it), how complete each search was (one entry per source
     and query, kept with the dataset so it can be seen later: `total` is what the source
     says matches, `fetched` what it returned, `capped` why any were left out), and the
     cache keys used (see _forget_searches). All of them have to succeed: a source that
@@ -1029,6 +1030,8 @@ def _run_searches(queries, sources, from_date, to_date, limit, unit=None, on_pro
     result_lists = []
     retrieval = []
     used = []
+    # Which sources kept each paper (by the key dedupe merges on), for its `found_in`.
+    found_by = {}
     total = len(sources) * len(queries)
     for source_id in sources:
         for q in queries:
@@ -1057,6 +1060,8 @@ def _run_searches(queries, sources, from_date, to_date, limit, unit=None, on_pro
                     capped = " ".join(s for s in (left_out, capped) if s)
                     capped_by = "source" if capped_by == "source" else "limit"
             result_lists.append(found)
+            for paper in found:
+                found_by.setdefault(openalex.dedupe_key(paper), set()).add(source_id)
             retrieval.append(
                 {
                     "source": source_id,
@@ -1070,7 +1075,13 @@ def _run_searches(queries, sources, from_date, to_date, limit, unit=None, on_pro
                     "capped_by": capped_by,
                 }
             )
-    return openalex.dedupe(result_lists), retrieval, used
+    # Copies, not the dicts themselves: those are also held in _SEARCH_CACHE. `found_in` is the
+    # search's source id, never the paper's own "source" (Elsevier's results say "scopus").
+    candidates = [
+        {**paper, "found_in": sorted(found_by.get(openalex.dedupe_key(paper), ()))}
+        for paper in openalex.dedupe(result_lists)
+    ]
+    return candidates, retrieval, used
 
 
 def _search_failure_message(exc):

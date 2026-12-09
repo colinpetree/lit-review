@@ -21,7 +21,8 @@ PAPER = {
     "url": "https://example.org/p",
     "abstract": "Line one.\nLine two.",
     "read": True,
-    "source": "openalex",
+    "source": "scopus",
+    "found_in": ["semanticscholar", "elsevier", "openalex", "pubmed"],
 }
 SCORED = {**PAPER, "score": 82, "rationale": "Directly on topic.", "relevance": "relevant"}
 
@@ -38,9 +39,17 @@ class TestCsv:
         assert row["title"] == PAPER["title"]
         assert row["authors"] == "Ada Lovelace; Møller, Åsa"
         assert row["doi"] == "10.1000/abc"
-        assert row["read"] == "yes" and row["source"] == "openalex"
+        assert row["read"] == "yes"
         assert row["abstract"] == "Line one.\nLine two."
         assert "grade" not in row
+
+    def test_the_source_column_names_every_source_that_found_it_here(self):
+        # Not paper.source (the first source that ever found it, in any dataset). In the order
+        # the pages list sources, so the file reads as the paper's card does.
+        (row,) = rows(export.to_csv([PAPER]))
+        assert row["source"] == "PubMed; OpenAlex; Elsevier (Scopus); Semantic Scholar"
+        (row,) = rows(export.to_csv([{**PAPER, "found_in": []}]))
+        assert row["source"] == ""
 
     def test_a_runs_export_has_the_score_columns(self):
         (row,) = rows(export.to_csv([SCORED], scored=True))
@@ -182,6 +191,12 @@ class TestRoutes:
         assert r.headers["Content-Disposition"].endswith('.csv"')
         assert r.headers["Content-Type"].startswith("text/csv")
         assert len(rows(r.data)) == 4
+
+    def test_the_source_column_comes_from_the_dataset_and_the_run(self, client, run_with_results):
+        db.add_papers_to_dataset(run_with_results["dataset"], run_with_results["ids"][:1], sources=["pubmed"])
+        for path in (f"/api/datasets/{run_with_results['dataset']}/export", f"/api/analysis-runs/{run_with_results['run']}/export"):
+            got = {row["title"]: row["source"] for row in rows(self.post(client, path, {"format": "csv"}).data)}
+            assert got["Paper 0"] == "PubMed" and got["Paper 2"] == ""
 
     def test_a_dataset_export_leaves_out_excluded_papers(self, client, run_with_results):
         db.set_dataset_paper_excluded(run_with_results["dataset"], run_with_results["ids"][0], True)

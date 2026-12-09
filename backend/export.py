@@ -17,6 +17,25 @@ FORMATS = {
     "bibtex": ("bib", "application/x-bibtex; charset=utf-8"),
 }
 
+# The paper sources' names and order, as the pages list them (PAPER_SOURCES in
+# frontend/src/lib/paperSources.js), so a file names them as the paper's card does.
+SOURCE_NAMES = {
+    "pubmed": "PubMed",
+    "openalex": "OpenAlex",
+    "elsevier": "Elsevier (Scopus)",
+    "semanticscholar": "Semantic Scholar",
+}
+
+
+def _sources(paper):
+    """The sources that found the paper for this dataset or run, by name, in the pages' order
+    (an unknown id last, as itself)."""
+    found = paper.get("found_in") or []
+    order = list(SOURCE_NAMES)
+    ids = sorted(found, key=lambda s: (order.index(s) if s in order else len(order), s))
+    return "; ".join(SOURCE_NAMES.get(s, s) for s in ids)
+
+
 # A spreadsheet runs a cell that starts with one of these as a formula.
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
@@ -89,7 +108,7 @@ def to_csv(papers, scored=False):
             "relevance": paper.get("relevance"),
             "retracted": "yes" if paper.get("is_retracted") else "no",
             "read": "yes" if paper.get("read") else "no",
-            "source": paper.get("source"),
+            "source": _sources(paper),
         }
         writer.writerow([_cell(row[c]) for c in columns])
     return ("﻿" + out.getvalue()).encode("utf-8")

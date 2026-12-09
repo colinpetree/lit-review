@@ -1,3 +1,5 @@
+import { sortSourceIds } from './paperSources'
+
 export const EMPTY_PAPER_FILTER = {
   query: '',
   missingAbstractOnly: false,
@@ -8,6 +10,12 @@ export const EMPTY_PAPER_FILTER = {
   minCitations: '',
   readState: 'all', // 'all' | 'read' | 'unread'
   relevance: 'all', // 'all' | 'relevant' | 'neutral' | 'not_relevant' (run results only)
+  source: 'all', // 'all' or a paper source id: only papers that source found (their `found_in`)
+}
+
+// The paper sources that found at least one of these papers, in the order sources are listed.
+export function paperSourcesIn(papers) {
+  return sortSourceIds((papers || []).flatMap((paper) => paper.found_in || []))
 }
 
 export const DEFAULT_PAPER_SORT = 'date-desc'
@@ -44,7 +52,8 @@ export function isPaperFilterActive(filter) {
     toNumber(filter.yearTo) !== null ||
     toNumber(filter.minCitations) !== null ||
     filter.readState !== 'all' ||
-    filter.relevance !== 'all'
+    filter.relevance !== 'all' ||
+    (filter.source ?? 'all') !== 'all'
   )
 }
 
@@ -64,6 +73,8 @@ export function filterPapers(papers, filter) {
     if (filter.readState === 'unread' && paper.read) return false
     // Papers without a result yet have no relevance, which counts as neutral.
     if (filter.relevance !== 'all' && (paper.relevance || 'neutral') !== filter.relevance) return false
+    // A paper whose sources are not known is out of any one source.
+    if ((filter.source ?? 'all') !== 'all' && !(paper.found_in || []).includes(filter.source)) return false
     // A paper with no year is out of any year range (null would otherwise
     // compare as 0 and pass an upper bound).
     if ((yearFrom !== null || yearTo !== null) && (paper.year === null || paper.year === undefined)) return false

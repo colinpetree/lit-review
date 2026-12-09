@@ -3,6 +3,7 @@ and what the lists say about it. The worker threads are never started in tests; 
 runs whatever is queued on the test's own thread."""
 
 import re
+import threading
 from contextlib import closing
 
 import pytest
@@ -22,7 +23,6 @@ ABSTRACT = "This study measures the effect of coral growth on reef output in fie
 @pytest.fixture(autouse=True)
 def quick_jobs(monkeypatch):
     monkeypatch.setattr(jobs, "RETRY_WAITS", (0, 0, 0))
-    jobs._stop_all.clear()
 
 
 def make_run(paper_count=3, name="Dataset"):
@@ -637,6 +637,7 @@ class TestJobRoutes:
 
     def test_the_lanes_start_once_and_stop(self):
         jobs.start()
+        lanes = list(jobs._threads)
         try:
             assert jobs.running()
             jobs.start()
@@ -644,3 +645,26 @@ class TestJobRoutes:
         finally:
             jobs.stop()
         assert not jobs.running()
+        # The threads themselves ended, not just the list of them (a lane left alive would take
+        # the jobs of later tests).
+        assert not any(t.is_alive() for t in lanes)
+
+    def test_a_stop_is_never_missed_by_a_lane_about_to_wait(self, monkeypatch):
+        # The lane finds no job, then stop() sets the flag and notifies before the lane waits.
+        def claim(kinds):
+            jobs._stop_all.set()
+            jobs.wake()
+            return None
+
+        monkeypatch.setattr(jobs.db, "claim_next_job", claim)
+        monkeypatch.setattr(jobs, "IDLE_SECONDS", 60)
+        lane = threading.Thread(target=jobs._lane, args=(jobs.ALL_KINDS,), daemon=True)
+        lane.start()
+        lane.join(5)
+        stuck = lane.is_alive()
+        # If it missed the stop it is waiting now: wake it (the flag is still set, so it ends) and
+        # wait for it, so a failure here cannot leave a lane behind to take later tests' jobs.
+        jobs.wake()
+        lane.join(5)
+        assert not stuck, "the lane slept through the stop"
+        assert not lane.is_alive()

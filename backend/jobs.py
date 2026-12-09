@@ -179,7 +179,11 @@ def _lane(kinds):
             job = None
         if job is None:
             with _wake:
-                _wake.wait(IDLE_SECONDS)
+                # Looked at under the lock: stop() sets the flag before it notifies, so a stop that
+                # came after the check above is seen here instead of sleeping through its notify
+                # (which left the lane running after stop() had given up waiting for it).
+                if not _stop_all.is_set():
+                    _wake.wait(IDLE_SECONDS)
             continue
         _run(job)
 

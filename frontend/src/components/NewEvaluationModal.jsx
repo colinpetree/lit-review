@@ -309,10 +309,6 @@ export default function NewEvaluationModal({ onClose, initialDatasetIds = [] }) 
           >
             {providers && !configured ? 'Configure API key' : status === 'loading' ? 'Starting…' : pricing ? 'Estimating…' : 'Run Evaluation'}
           </button>
-          <p className="text-xs text-gray-400">
-            The grading runs in the background. You can close this window and keep using Lit Review; the
-            evaluation appears in the list and shows when it is done.
-          </p>
         </form>
       </div>
       {confirmingDiscard ? (

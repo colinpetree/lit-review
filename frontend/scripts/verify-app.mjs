@@ -133,6 +133,20 @@ async function fullWalk(page) {
   const target = (await api(`/api/datasets/${first.id}`)).json.papers.find((p) => p.title !== manifest.retracted_title && p.abstract)
   await page.getByText(target.title).first().waitFor()
 
+  step('paper sources: the label on a card and the source filter')
+  const pubmedOnly = manifest.pubmed_only_title
+  const openalexOnly = manifest.openalex_only_title
+  // The whole card (its <li>): paperCard finds the title row, and the label is in the bottom row.
+  await page.locator('li').filter({ hasText: pubmedOnly }).getByText('PubMed', { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: /Filters/ }).click()
+  await chooseOption(page.getByText('Paper source', { exact: true }).locator('..'), 'All', 'PubMed')
+  await page.keyboard.press('Escape')
+  await page.getByText(/^Showing \d+ of \d+ papers/).first().waitFor()
+  expect(await page.getByText(pubmedOnly).count() > 0, 'the PubMed filter hid a paper PubMed found')
+  expect((await page.getByText(openalexOnly).count()) === 0, 'the PubMed filter kept a paper only OpenAlex found')
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await page.getByText(openalexOnly).first().waitFor()
+
   step('exclude, include and mark a paper read')
   await openMenu(paperCard(page, target.title))
   await pickMenu(page, 'Exclude paper')

@@ -10,6 +10,7 @@ import {
   RUN_SORT_OPTIONS,
   filterPapers,
   isPaperFilterActive,
+  paperSourcesIn,
   sortPapers,
 } from '../lib/paperFilter'
 import { deleteJson, fetchJson, patchJson, postJson } from '../lib/api'
@@ -125,6 +126,7 @@ export default function RunResultsPage() {
   const runId = run?.id
   const sortedResults = useMemo(() => (results ? sortPapers(results, sort) : []), [results, sort])
   const visibleResults = useMemo(() => filterPapers(sortedResults, filter), [sortedResults, filter])
+  const resultSources = useMemo(() => paperSourcesIn(results), [results])
   const exportItems = useMemo(
     () =>
       sortedResults.length
@@ -384,6 +386,7 @@ export default function RunResultsPage() {
       <PaperFilterBar
         filter={filter}
         onChange={setFilter}
+        sources={resultSources}
         shown={visibleResults.length}
         total={run.results.length}
         sort={sort}

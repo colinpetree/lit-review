@@ -5,6 +5,7 @@ import { isHttpUrl } from '../lib/format'
 import MoreMenu from './MoreMenu'
 import ConfirmModal from './ConfirmModal'
 import AutoGrowTextarea from './AutoGrowTextarea'
+import PaperSources from './PaperSources'
 
 export function ScoreBadge({ score }) {
   if (score === null || score === undefined) return null
@@ -233,7 +234,7 @@ export default function PaperCard({
               Excluded
             </span>
           ) : null}
-          <span className={`text-sm text-gray-500 ${dim}`}>{result.year ?? '—'}</span>
+          <span className={`text-sm text-gray-500 ${dim}`}>{result.year ?? '-'}</span>
           {result.is_example ? (
             <span className="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
               Example
@@ -273,8 +274,8 @@ export default function PaperCard({
         </div>
       ) : null}
 
-      {/* The relevance and read badges sit bottom right, level with the
-          abstract toggle. */}
+      {/* The sources that found the paper, then the relevance and read badges, sit bottom
+          right, level with the abstract toggle; they wrap on a narrow card. */}
       <div className="mt-2 flex items-start justify-between gap-4">
         {result.abstract ? (
           <div className={`min-w-0 ${dim}`}>
@@ -289,7 +290,12 @@ export default function PaperCard({
         ) : (
           <p className={`text-sm text-gray-400 italic ${dim}`}>No abstract available</p>
         )}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          {result.found_in?.length ? (
+            <span className={dim}>
+              <PaperSources ids={result.found_in} />
+            </span>
+          ) : null}
           {result.relevance === 'relevant' ? (
             <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/40 dark:text-green-300">
               Relevant

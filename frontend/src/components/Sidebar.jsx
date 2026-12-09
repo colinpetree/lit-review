@@ -1,6 +1,6 @@
 import { Link, NavLink } from 'react-router-dom'
 import { GraduationCap } from 'lucide-react'
-import { NAV_ITEMS, SETTINGS_ITEM } from '../lib/navItems'
+import { HELP_ITEM, NAV_ITEMS, SETTINGS_ITEM } from '../lib/navItems'
 import { useSettingsModal } from './SettingsModalProvider'
 import { Tooltip } from './ui/Tooltip'
 import useCollapsedNav from '../lib/useCollapsedNav'
@@ -43,7 +43,19 @@ export default function Sidebar() {
           </Tooltip>
         ))}
       </nav>
-      <div className="shrink-0 px-2 pb-3 lg:px-3">
+      <div className="shrink-0 space-y-1 px-2 pb-3 lg:px-3">
+        <Tooltip content={tip(HELP_ITEM.label)} side="right">
+          <a
+            href={HELP_ITEM.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={HELP_ITEM.label}
+            className={linkClass({ isActive: false })}
+          >
+            <HELP_ITEM.icon size={16} className="shrink-0" />
+            <span className="hidden lg:inline">{HELP_ITEM.label}</span>
+          </a>
+        </Tooltip>
         {/* Settings is a dialog over the app, not a page, so this is a button. */}
         <Tooltip content={tip(SETTINGS_ITEM.label)} side="right">
           <button

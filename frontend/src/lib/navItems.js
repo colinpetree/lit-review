@@ -1,4 +1,4 @@
-import { Bot, ChartColumn, Database, HardDrive, Info, Library, ListChecks, Palette, Scale, Settings } from 'lucide-react'
+import { Bot, ChartColumn, CircleHelp, Database, HardDrive, Info, Library, ListChecks, Palette, Scale, Settings } from 'lucide-react'
 
 // Single source of truth for the side nav and for the icon shown beside each
 // top-level page title.
@@ -10,6 +10,10 @@ export const NAV_ITEMS = [
 
 // The button at the bottom of the main sidebar. It opens the settings modal.
 export const SETTINGS_ITEM = { label: 'Settings', icon: Settings }
+
+// Above Settings: the introduction to Lit Review on the author's site, in a new tab (the desktop
+// window opens new-tab links in the default browser).
+export const HELP_ITEM = { label: 'Help', icon: CircleHelp, href: 'https://colinpetree.com/lit-review-introduction' }
 
 // The sections of the settings modal, top to bottom (the id is also what openSettings takes
 // and the end of each section's element id). API keys come first because a new user needs them first.

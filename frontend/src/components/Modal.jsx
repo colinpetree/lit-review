@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 // Centered dialog with a backdrop, an X in the top right, and Escape / backdrop
@@ -14,6 +15,9 @@ import { X } from 'lucide-react'
 // dialog can draw past its edge instead of being clipped by it.
 // Escape closes only the last dialog in the page (a confirmation opened over a form, or Settings
 // opened from a form, answers first).
+// It is drawn in document.body, not where it is used: a menu in a table row (ListTable sets
+// whitespace-nowrap on the whole table) would otherwise stop the dialog's text from wrapping. Being
+// last in the body also keeps the page's dialogs in the order they were opened, which Escape relies on.
 export default function Modal({ title, onClose, busy = false, closeOnBackdrop = true, wide = false, raised = false, scroll = false, closeOnEscape = true, children }) {
   const pressStartedOnBackdrop = useRef(false)
   const dialogRef = useRef(null)
@@ -28,7 +32,7 @@ export default function Modal({ title, onClose, busy = false, closeOnBackdrop = 
     return () => document.removeEventListener('keydown', onKey)
   }, [busy, closeOnEscape, onClose])
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 ${raised ? 'z-[60]' : 'z-50'} flex justify-center bg-black/40 px-4 ${
         scroll ? 'items-start overflow-y-auto py-[5vh]' : 'items-center'
@@ -45,7 +49,7 @@ export default function Modal({ title, onClose, busy = false, closeOnBackdrop = 
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        className={`relative w-full rounded-lg bg-surface p-6 shadow-xl ${wide ? 'max-w-2xl' : 'max-w-md'} ${
+        className={`relative w-full whitespace-normal break-words rounded-lg bg-surface p-6 text-left shadow-xl ${wide ? 'max-w-2xl' : 'max-w-md'} ${
           scroll ? 'my-auto' : ''
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -62,6 +66,7 @@ export default function Modal({ title, onClose, busy = false, closeOnBackdrop = 
         <h2 className="pr-8 text-lg font-semibold text-gray-800">{title}</h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

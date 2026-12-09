@@ -22,6 +22,32 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(3)
   })
 
+  it('is drawn in the page body, so a table row that never wraps cannot stop its text wrapping', () => {
+    const { container } = render(
+      <div className="whitespace-nowrap">
+        <Modal title="T" onClose={() => {}}>body</Modal>
+      </div>,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(container.contains(dialog)).toBe(false)
+    expect(dialog.parentElement.parentElement).toBe(document.body)
+    expect(dialog.className).toContain('whitespace-normal')
+  })
+
+  it('answers Escape only when it is the dialog opened last', () => {
+    const outer = vi.fn()
+    const inner = vi.fn()
+    const { rerender } = render(<Modal title="Outer" onClose={outer}>a</Modal>)
+    rerender(
+      <Modal title="Outer" onClose={outer}>
+        <Modal title="Inner" onClose={inner}>b</Modal>
+      </Modal>,
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(inner).toHaveBeenCalledTimes(1)
+    expect(outer).not.toHaveBeenCalled()
+  })
+
   it('does not close when a drag that started inside the dialog ends outside it', () => {
     const onClose = vi.fn()
     render(<Modal title="T" onClose={onClose}>body</Modal>)

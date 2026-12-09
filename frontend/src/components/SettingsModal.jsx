@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { SETTINGS_ITEM, SETTINGS_NAV } from '../lib/navItems'
 import { Tooltip } from './ui/Tooltip'
@@ -78,7 +79,8 @@ export default function SettingsModal({ section, onClose }) {
     scrollRef.current?.scrollTo({ top: sectionTop(id) - SECTION_GAP, behavior: 'smooth' })
   }
 
-  return (
+  // In document.body, like Modal, so the page's dialogs stay in the order they were opened (Escape).
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 sm:px-[5vw] sm:py-[5vh]"
       onMouseDown={(e) => {
@@ -156,6 +158,7 @@ export default function SettingsModal({ section, onClose }) {
           <X size={18} />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -647,6 +647,13 @@ class TestJobRoutes:
         assert not jobs.running()
         # The threads themselves ended, not just the list of them (a lane left alive would take
         # the jobs of later tests).
+        left = [t for t in lanes if t.is_alive()]
+        # If one missed the stop it is waiting now: wake it (the flag is still set, so it ends) and
+        # wait for it, so a failure here cannot leave a lane behind to take later tests' jobs.
+        jobs.wake()
+        for t in lanes:
+            t.join(5)
+        assert not left, "a lane slept through the stop"
         assert not any(t.is_alive() for t in lanes)
 
     def test_a_stop_is_never_missed_by_a_lane_about_to_wait(self, monkeypatch):

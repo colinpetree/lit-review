@@ -30,6 +30,12 @@ Every change reaches `main` through a pull request whose CI checks must pass (a 
 takes 15 to 20 minutes). Start each branch from an up-to-date `main`: pull requests are squash-merged. As always,
 the user does all git writes; Claude edits files and suggests the commands.
 
+**Pull request descriptions.** Whenever Claude writes a PR description, it puts the body in
+`pr-body.local.md` at the repo root (git-ignored; replace what is there) and gives the user a command to
+open the pull request with a title and that file, for example:
+`gh pr create --title "Rename dataset sizes to Small, Standard, Large and Very large" --body-file pr-body.local.md`.
+For a pull request that already exists, the command is `gh pr edit --body-file pr-body.local.md`.
+
 Two audiences matter for UX/packaging decisions: the primary user has never used a
 command line, so end-user distribution must be a double-click executable (no
 `git clone`, no `pip install`). See the Distribution section of PLAN.md before touching
@@ -303,8 +309,8 @@ against real copies on spare ports works well.
   key concepts, never a bare generic term, no boolean syntax since the sources differ), and each
   query keeps its top `search_limit` (50, 100 default, 200 or 500; `search_sources.
   SEARCH_LIMIT_CHOICES`, mirrored in `lib/searchLimit.js`) from each source, ranked by relevance.
-  Users never see that number as a paper count: New Dataset calls it **Dataset size** (Narrow,
-  Standard, Broad, Very broad) and shows an estimated range for the sources ticked
+  Users never see that number as a paper count: New Dataset calls it **Dataset size** (Small,
+  Standard, Large, Very large) and shows an estimated range for the sources ticked
   (`estimateDatasetSize`: the limit times the sources, up to that times `MAX_QUERIES_PER_SEARCH`,
   which mirrors `llm.expand_query`'s n=4), since a per-search number read as the dataset's size.
   The limit is stored on the dataset (`dataset.search_limit`, NULL on older ones, treated as the

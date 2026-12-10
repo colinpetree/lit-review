@@ -17,7 +17,7 @@ describe('dataset size', () => {
   })
 
   it('names the sizes instead of showing the per-search numbers', () => {
-    expect(SEARCH_LIMIT_OPTIONS.map((o) => o.label)).toEqual(['Narrow', 'Standard', 'Broad', 'Very broad'])
+    expect(SEARCH_LIMIT_OPTIONS.map((o) => o.label)).toEqual(['Small', 'Standard', 'Large', 'Very large'])
     expect(sizeName(100)).toBe('Standard')
     expect(sizeName(75)).toBeNull()
   })

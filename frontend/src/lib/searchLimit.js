@@ -10,10 +10,10 @@ export const DEFAULT_SEARCH_LIMIT = 100
 export const MAX_QUERIES_PER_SEARCH = 4
 
 const SIZES = [
-  { value: 50, name: 'Narrow' },
+  { value: 50, name: 'Small' },
   { value: 100, name: 'Standard' },
-  { value: 200, name: 'Broad' },
-  { value: 500, name: 'Very broad' },
+  { value: 200, name: 'Large' },
+  { value: 500, name: 'Very large' },
 ]
 
 export const SEARCH_LIMIT_OPTIONS = SIZES.map(({ value, name }) => ({ value, label: name }))

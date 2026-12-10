@@ -11,7 +11,7 @@ const EDGE_MAX_SPEED = 8
 
 // Scrolls `boxRef` sideways while the pointer rests near its left or right edge over the table
 // (`tableRef`), for a mouse with no sideways wheel. Nothing is drawn. Not while a row menu's
-// popover is under the pointer, and it stops at either end of the table.
+// popover, or a dialog opened from a row, is under the pointer, and it stops at either end of the table.
 function useEdgeScroll(boxRef, tableRef) {
   const speed = useRef(0)
   const frame = useRef(0)
@@ -41,7 +41,11 @@ function useEdgeScroll(boxRef, tableRef) {
   const onMouseMove = (e) => {
     const box = boxRef.current
     const table = tableRef.current
-    if (!box || !table || box.scrollWidth <= box.clientWidth || e.target.closest('[role="menu"]')) return stop()
+    // React hands this movement over anything a row draws elsewhere (a dialog or floating menu in
+    // document.body) too, so only the pointer over the table itself counts.
+    if (!box || !table || box.scrollWidth <= box.clientWidth || !box.contains(e.target) || e.target.closest('[role="menu"]')) {
+      return stop()
+    }
     const area = box.getBoundingClientRect()
     const rows = table.getBoundingClientRect()
     if (e.clientY < rows.top || e.clientY > rows.bottom) return stop()

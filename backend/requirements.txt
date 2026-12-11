@@ -6,6 +6,11 @@ anthropic==2.8.0
 # Homebrew's OpenSSL, and PyInstaller then bundles a mismatched libssl that the app cannot load.
 # So Intel Macs take the last version with a prebuilt universal2 wheel, and everything else
 # keeps the newer one. Move both lines to one version once an Intel Mac build is no longer needed.
+# Advisories against 48.0.1 reviewed on 2026-12-10 and dismissed (they do not apply, since the app
+# uses only Fernet and Ed25519): GHSA-jwv3-5hgf-82ww and GHSA-m2h6-j472-rp4c (X.509 verification),
+# GHSA-g6cj-pr64-35w5 (PKCS#7). Judge each new one again: one touching Fernet, Ed25519 or the
+# OpenSSL bundled in the wheel would matter for Intel Mac users. The monthly audit skips only
+# these three (.github/workflows/dependency-audit.yml).
 cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
 cryptography==50.0.0; sys_platform != "darwin" or platform_machine != "x86_64"
 platformdirs==4.14.9

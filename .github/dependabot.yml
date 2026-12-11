@@ -21,7 +21,9 @@
 #     (48.0.1 on Intel Macs, which have no newer wheels). A bump would move both
 #     lines and break the Intel build, so it is updated by hand, in both places it
 #     is pinned: backend/requirements.txt and packaging/requirements-sign.txt (the
-#     signing job's copy, with its cffi and pycparser).
+#     signing job's copy, with its cffi and pycparser). Security alerts against the
+#     Intel pin are reviewed by hand; the ones already dismissed are listed in
+#     backend/requirements.txt.
 #   - tailwindcss majors (the app uses Tailwind v3 on purpose) and
 #     react-router-dom majors (a migration, not an update).
 version: 2

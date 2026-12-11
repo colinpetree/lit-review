@@ -264,6 +264,19 @@ class TestUnexpectedErrors:
         assert "SECRET123" not in caplog.text
         assert "RuntimeError" in caplog.text
 
+    def test_a_newline_in_the_address_cannot_write_its_own_log_line(self, client, monkeypatch, caplog):
+        # The trash route is the one with a text segment; a made-up kind gets past its
+        # check, and the restore then fails, so the address reaches the error log.
+        def boom(kind, item_id):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(db, "TRASH_KINDS", (*db.TRASH_KINDS, "x\nFORGED"))
+        monkeypatch.setattr(db, "restore_from_trash", boom)
+        response = client.post("/api/trash/x%0AFORGED/1/restore")
+        assert response.status_code == 500
+        assert "/api/trash/x\\nFORGED/1/restore" in caplog.text
+        assert not any(line.startswith("FORGED") for line in caplog.text.splitlines())
+
     def test_http_errors_keep_their_status(self, client, ids):
         assert client.get("/api/nothing-here").status_code == 404
         assert client.get("/api/nothing-here").get_json()["error"]

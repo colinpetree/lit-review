@@ -127,9 +127,18 @@ def _unexpected_error(exc):
     # Anything else is a bug, not the caller's mistake. The details go to the log
     # (with API keys removed) and the caller gets a plain message.
     app.logger.error(
-        "Unhandled error on %s %s:\n%s", request.method, request.path, redact(traceback.format_exc())
+        "Unhandled error on %s %s:\n%s",
+        _one_line(request.method),
+        _one_line(request.path),
+        redact(traceback.format_exc()),
     )
     return jsonify({"error": "Something went wrong on the server. Please try again."}), 500
+
+
+def _one_line(text):
+    """Text from the request, made safe to log: Werkzeug decodes %0A in a path to a real
+    newline, which would let an address write a line of its own into the log."""
+    return text.replace("\r", "\\r").replace("\n", "\\n")
 
 # The only Host values this app answers to. It listens on 127.0.0.1 only, but a
 # website can still reach it from the user's own browser: a plain cross-site POST

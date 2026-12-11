@@ -62,7 +62,16 @@ jobs:
           fi
           rc=0
           for f in "$RUNNER_TEMP"/shipped/requirements-*.txt; do
-            pip-audit -r "$f" --no-deps --disable-pip > out.txt 2>&1 || rc=1
+            # Intel Macs ship cryptography 48.0.1 (no newer Intel wheels; see backend/requirements.txt).
+            # These three advisories were reviewed on 2026-12-10 and do not apply: the app uses only
+            # Fernet and Ed25519, never X.509 verification or PKCS#7. pip-audit still lists them as
+            # ignored. Any other advisory against that version still fails the run, as it should.
+            ignore=()
+            case "$(basename "$f")" in
+              requirements-macOS-Intel.txt)
+                ignore=(--ignore-vuln GHSA-jwv3-5hgf-82ww --ignore-vuln GHSA-m2h6-j472-rp4c --ignore-vuln GHSA-g6cj-pr64-35w5) ;;
+            esac
+            pip-audit -r "$f" --no-deps --disable-pip "${ignore[@]}" > out.txt 2>&1 || rc=1
             {
               echo "### Python, latest release ($tag), $(basename "$f")"
               echo '```'

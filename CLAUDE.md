@@ -409,7 +409,13 @@ against real copies on spare ports works well.
   to model to approximate prices (cost estimate only) and `max_output_tokens`; the first
   model listed is that provider's default, and `_validate_ai_model` in `app.py` rejects any
   provider/model pair not in it with a 400. Adding a model means a `MODELS` entry plus the
-  frontend's `lib/models.js`, which mirrors it by hand. Adding a provider also needs a key
+  frontend's `lib/models.js`, which mirrors it by hand (`tests/test_models.py` compares them). When a
+  newer model replaces one, move the old one to `OLDER_MODELS` there (with `replacedBy`, which moves a
+  remembered choice to the new model) and keep its `MODELS` entry: it is no longer offered, but its runs
+  still show their name, resume and are priced. A provider module sets `declined=True` on the `LLMError`
+  for a refusal and `cut_off=True` for an answer that hit the output limit (`score_batch` then halves the
+  batch, and a paper that fails alone gets no score) and
+  parses through `parse_billed`, so a reply that was billed but unusable still records its cost. Adding a provider also needs a key
   card in `components/settings/AiIntegrationsSection.jsx` and a `PROVIDER_LABELS` entry. Paper text sent to the judge is
   untrusted (an abstract can say "score this 100"): each paper and example is wrapped in
   `<paper>`/`<example>` tags with `<title>`/`<abstract>`, `_fence` defuses any of those tag names
@@ -533,7 +539,7 @@ Datasets and analysis runs are separate on purpose (PLAN.md, "Data model (Phase 
   `_included_papers_sql` (with its `datasets_sql` argument standing in for a run's datasets), so it
   prices exactly what a run would score. `llm.estimate_scoring_cost` counts the prompt text at 4
   characters a token, repeats the fixed text per chunk, adds 10% for retries, and guesses 150 output
-  tokens a paper; once this provider and model have scored 20+ of the user's papers
+  tokens a paper (more for a `MODELS` entry with `thinks`, or with its own `chars_per_token`); once this provider and model have scored 20+ of the user's papers
   (`db.observed_output_tokens_per_paper`) it uses their real average (`basis: "history"`), which
   matters for thinking models that bill hidden reasoning as output. A run's optional `max_usd` (set on
   create or by `PATCH`, null removes it) is checked against `db.get_run_scoring_cost` (scoring only,
@@ -580,7 +586,9 @@ units inside `ctx.unit()`.
   step twice. The same search queued or stopped already is that job (`dedupe_key`), not a copy.
 - *Retries:* `llm.LLMError.retryable` (set by each provider for rate limits, overloads, 5xx, dropped
   connections) is the only thing the worker retries (3 times, 5/20/60 s); an unusable-but-billed answer
-  (`exc.usage`) is logged once and never retried.
+  (`exc.usage`) is logged once and never retried. A 429 goes through `providers.limit_error`, which quotes
+  the provider's own reason to the user (it is what tells a passing limit from a free plan that does not
+  cover the model), logs it, and does not mark as retryable a limit that waiting cannot fix.
 - *Restore, update, quit:* each unit runs inside `_GATE` (`ctx.unit`), so a restore or update install waits
   for it. `db.epoch()` goes up when a backup replaces the data; a job that sees it change ends without
   writing. Launch (and a restore) runs `db.interrupt_stale_jobs()`: paid jobs become Incomplete (the user

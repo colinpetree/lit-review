@@ -8,7 +8,7 @@ from google.genai import errors, types
 
 import credentials
 
-from . import LLMError
+from . import LLMError, limit_error, parse_billed
 
 _BLOCKED_FINISH_REASONS = {
     types.FinishReason.SAFETY,
@@ -42,13 +42,8 @@ def _generate(client, **kwargs):
             # this model), so show the provider's reason, not "bad key".
             raise LLMError(f"Gemini denied access: {message or 'permission denied'}") from exc
         if exc.code == 429:
-            # Gemini reports both a per-minute rate limit and an exhausted quota
-            # as 429, so don't promise that waiting helps.
-            raise LLMError(
-                "Gemini rate limit or quota reached. Wait a moment and try again; if it "
-                "keeps happening, check your plan and billing with Google.",
-                retryable=True,
-            ) from exc
+            # Both a per-minute rate limit and an exhausted or missing quota.
+            raise limit_error("Gemini", message, account="Google") from exc
         raise LLMError(f"Gemini API error: {message or exc.code}", retryable=bool(exc.code and exc.code >= 500)) from exc
     except httpx2.TransportError as exc:
         # google-genai sends through httpx2 (a fork of httpx under its own name since 3.x; its
@@ -60,12 +55,14 @@ def _parsed_json(response):
     """The JSON object in a response, raising LLMError for a blocked prompt, a
     refusal, a cut-off at the token limit, an empty reply or malformed JSON."""
     if not response.candidates:
-        raise LLMError("Gemini declined to process this request.")
+        raise LLMError("Gemini declined to process this request.", declined=True)
     candidate = response.candidates[0]
     if candidate.finish_reason in _BLOCKED_FINISH_REASONS:
-        raise LLMError("Gemini declined to process this request.")
+        raise LLMError("Gemini declined to process this request.", declined=True)
     if candidate.finish_reason == types.FinishReason.MAX_TOKENS:
-        raise LLMError("Gemini's response was cut off before finishing - try a smaller batch.")
+        raise LLMError(
+            "Gemini's response was cut off before finishing. Try again, or use a different AI model.", cut_off=True
+        )
     text = response.text
     if not text:
         raise LLMError("Gemini returned no text content to parse.")
@@ -88,10 +85,10 @@ def complete_json(model, system, user, schema, max_tokens):
             response_json_schema=schema,
         ),
     )
-    parsed = _parsed_json(response)
     usage = response.usage_metadata
-    if usage is None:
-        return parsed, 0, 0
-    # Thinking tokens are billed as output but reported separately.
-    output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
-    return parsed, (usage.prompt_token_count or 0), output_tokens
+    tokens = (0, 0)
+    if usage is not None:
+        # Thinking tokens are billed as output but reported separately.
+        output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+        tokens = (usage.prompt_token_count or 0, output_tokens)
+    return parse_billed(_parsed_json, response, *tokens), *tokens

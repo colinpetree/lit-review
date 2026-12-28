@@ -344,7 +344,7 @@ export default function RunResultsPage() {
         {working ? (
           <div className="flex flex-col gap-1">
             <StageIndicator label={workingLabel} />
-            {job?.progress?.note ? <p className="text-xs text-gray-400">{job.progress.note}</p> : null}
+            {job?.progress?.note ? <p className="text-xs text-gray-400 [overflow-wrap:anywhere]">{job.progress.note}</p> : null}
           </div>
         ) : run.remaining > 0 ? (
           <div className="flex flex-col items-start gap-2">
@@ -367,7 +367,7 @@ export default function RunResultsPage() {
                   : 'It is already at the highest limit there is.'}
               </p>
             ) : run.state === 'incomplete' && run.job?.error ? (
-              <p className="text-sm text-amber-700 dark:text-amber-400">{run.job.error}</p>
+              <p className="text-sm text-amber-700 [overflow-wrap:anywhere] dark:text-amber-400">{run.job.error}</p>
             ) : null}
             <button
               type="button"

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import Combobox from './Combobox'
-import { MODELS_BY_PROVIDER, PROVIDER_LABELS, providerIcon } from '../lib/models'
+import { MODELS_BY_PROVIDER, OLDER_MODELS, PROVIDER_LABELS, providerIcon } from '../lib/models'
 
 // The providers that can be chosen for AI work: configured AND having models
 // listed. `providers` also reports non-AI credentials (e.g. openalex), which
@@ -23,13 +23,15 @@ export function defaultAiChoice(providers) {
 }
 
 // A remembered choice, if its provider is still configured and the model is still
-// listed; otherwise null (the caller falls back to defaultAiChoice).
+// listed. One that a newer model replaced becomes that model, so an app update never
+// moves someone to another provider or price tier. Otherwise null (the caller falls
+// back to defaultAiChoice).
 export function usableAiChoice(choice, providers) {
-  return choice &&
-    providers?.[choice.ai_api] &&
-    MODELS_BY_PROVIDER[choice.ai_api]?.some((m) => m.id === choice.ai_model)
-    ? choice
-    : null
+  if (!choice || !providers?.[choice.ai_api]) return null
+  const { ai_api, ai_model } = choice
+  if (MODELS_BY_PROVIDER[ai_api]?.some((m) => m.id === ai_model)) return choice
+  const newer = OLDER_MODELS[ai_api]?.find((m) => m.id === ai_model)?.replacedBy
+  return newer ? { ai_api, ai_model: newer } : null
 }
 
 // Lists the models of every configured AI provider, grouped by provider once

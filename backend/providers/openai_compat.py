@@ -7,7 +7,7 @@ import openai
 
 import credentials
 
-from . import LLMError
+from . import LLMError, error_reason, limit_error, parse_billed
 
 
 class OpenAICompatProvider:
@@ -49,8 +49,11 @@ class OpenAICompatProvider:
                     f"Your {self.label} account is out of credit or over its quota. "
                     "Check your plan and billing with the provider."
                 ) from exc
-            raise LLMError(f"{self.label} rate limit reached. Please wait and try again.", retryable=True) from exc
+            raise limit_error(self.label, error_reason(exc)) from exc
         except openai.APIStatusError as exc:
+            if exc.code == "invalid_prompt":
+                # How a prompt flagged by the safety checks comes back, instead of a refusal.
+                raise LLMError(f"{self.label} declined to process this request.", declined=True) from exc
             raise LLMError(f"{self.label} API error: {exc.message}", retryable=exc.status_code >= 500) from exc
         except openai.APIConnectionError as exc:
             raise LLMError(f"Failed to reach {self.label}. Check your network connection.", retryable=True) from exc
@@ -62,10 +65,10 @@ class OpenAICompatProvider:
             raise LLMError(f"{self.label} returned no response to parse.")
         choice = response.choices[0]
         if choice.message.refusal or choice.finish_reason == "content_filter":
-            raise LLMError(f"{self.label} declined to process this request.")
+            raise LLMError(f"{self.label} declined to process this request.", declined=True)
         if choice.finish_reason == "length":
             raise LLMError(
-                f"{self.label}'s response was cut off before finishing - try a smaller batch."
+                f"{self.label}'s response was cut off before finishing. Try again, or use a different AI model.", cut_off=True
             )
         if not choice.message.content:
             raise LLMError(f"{self.label} returned no text content to parse.")
@@ -97,8 +100,6 @@ class OpenAICompatProvider:
             ],
             response_format=response_format,
         )
-        parsed = self._parsed_json(response)
         usage = response.usage
-        if usage is None:
-            return parsed, 0, 0
-        return parsed, (usage.prompt_tokens or 0), (usage.completion_tokens or 0)
+        tokens = (usage.prompt_tokens or 0, usage.completion_tokens or 0) if usage else (0, 0)
+        return parse_billed(self._parsed_json, response, *tokens), *tokens

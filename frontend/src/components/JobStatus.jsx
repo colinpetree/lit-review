@@ -27,7 +27,7 @@ export function JobStatusDot({ item }) {
   const label = STATE_LABELS[state] ?? state
   const reason = state === 'incomplete' ? job?.error : null
   const content = reason ? (
-    <span className="block max-w-xs whitespace-normal">
+    <span className="block max-w-xs whitespace-normal [overflow-wrap:anywhere]">
       {label}: <span className="font-normal">{reason}</span>
     </span>
   ) : (

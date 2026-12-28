@@ -13,7 +13,8 @@ import jobs as jobs_module
 import llm
 
 ABSTRACT = "This study measures the effect of coral growth on reef output in field conditions. " * 2
-HAIKU = ("anthropic", "claude-haiku-4-5")  # $1.00 in, $5.00 out per million tokens
+HAIKU = ("anthropic", "claude-haiku-4-5")  # $1.00 in, $5.00 out per million tokens (its round prices make the sums easy)
+DEFAULT = (llm.DEFAULT_PROVIDER, llm.default_model(llm.DEFAULT_PROVIDER))  # what a request that names no model uses
 
 
 def paper(i, abstract=ABSTRACT, **extra):
@@ -136,9 +137,9 @@ class TestEstimateRoute:
 
     def test_once_the_model_has_scored_enough_it_uses_what_it_wrote(self, client):
         dataset_id, ids = make_dataset(25)
-        run_id = db.create_analysis_run([dataset_id], "g", *HAIKU)
+        run_id = db.create_analysis_run([dataset_id], "g", *DEFAULT)
         db.record_analysis_chunk(
-            run_id, {i: {"score": 50, "rationale": "r"} for i in ids}, llm.Usage(100, 25_000, model=HAIKU[1], provider=HAIKU[0])
+            run_id, {i: {"score": 50, "rationale": "r"} for i in ids}, llm.Usage(100, 25_000, model=DEFAULT[1], provider=DEFAULT[0])
         )
         other_id, _ = make_dataset(10, name="Other")
         body = self.post(client, estimate_body([other_id])).get_json()

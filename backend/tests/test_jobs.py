@@ -58,6 +58,23 @@ def run_info(client, run_id):
 
 
 class TestScoringJob:
+    def test_a_declined_paper_does_not_stop_the_run(self, client, fake_llm):
+        _, paper_ids, run_id = make_run(25)
+        bad = str(paper_ids[3])
+
+        def respond(system, user, schema):
+            if f'<paper id="{bad}">' in user:
+                usage = llm.Usage(10, 1, model="claude-haiku-4-5", provider="anthropic")
+                raise LLMError("declined", usage=usage, declined=True)
+            return scores_for(user)
+
+        fake_llm.respond = respond
+        queue(client, "run_score", run_id=run_id)
+        jobs.drain()
+        run = run_info(client, run_id)
+        assert run["state"] == "completed" and run["remaining"] == 0
+        assert [str(r["id"]) for r in run["results"] if r["score"] is None] == [bad]
+
     def test_a_queued_run_is_graded_in_the_background(self, client, scoring):
         _, paper_ids, run_id = make_run(3)
         job = queue(client, "run_score", run_id=run_id)["job"]
@@ -181,6 +198,8 @@ class TestScoringJob:
 
         def respond(system, user, schema):
             attempts.append(1)
+            if len(attempts) > 1:  # the page says why it is waiting
+                assert "Anthropic rate limit reached." in db.get_job(job["id"])["progress"]["note"]
             if len(attempts) < 3:
                 raise LLMError("Anthropic rate limit reached.", retryable=True)
             return scores_for(user)

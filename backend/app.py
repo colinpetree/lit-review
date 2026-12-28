@@ -2223,7 +2223,7 @@ def _retry_unit(ctx, call):
             if not exc.retryable or attempt >= len(jobs.RETRY_WAITS):
                 raise
             wait = jobs.RETRY_WAITS[attempt]
-            ctx.set_progress(note=f"The AI service is busy. Trying again in {wait} seconds.")
+            ctx.set_progress(note=f"Trying again in {wait} seconds. {exc}")
             ctx.sleep(wait)
 
 

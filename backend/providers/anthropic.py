@@ -6,7 +6,7 @@ import anthropic
 
 import credentials
 
-from . import LLMError
+from . import LLMError, error_reason, limit_error, parse_billed
 
 
 def _client():
@@ -25,7 +25,7 @@ def _call(client, **kwargs):
     except anthropic.AuthenticationError as exc:
         raise LLMError("Anthropic rejected the API key - check it in Settings.") from exc
     except anthropic.RateLimitError as exc:
-        raise LLMError("Anthropic rate limit reached. Please wait and try again.", retryable=True) from exc
+        raise limit_error("Anthropic", error_reason(exc)) from exc
     except anthropic.APIStatusError as exc:
         raise LLMError(f"Anthropic API error: {exc.message}", retryable=exc.status_code >= 500) from exc
     except anthropic.APIConnectionError as exc:
@@ -36,14 +36,17 @@ def _parsed_json(response):
     """Pull the structured-output JSON out of a response, raising LLMError
     (instead of an unhandled StopIteration/JSONDecodeError) for every way a
     response can fail to be the clean text block output_config.format
-    promises - a refusal, a mid-response cutoff at max_tokens, or otherwise
-    malformed JSON."""
+    promises - a refusal, a mid-response cutoff at max_tokens, output that never
+    matched the schema, or otherwise malformed JSON."""
     if response.stop_reason == "refusal":
-        raise LLMError("Anthropic declined to process this request.")
+        raise LLMError("Anthropic declined to process this request.", declined=True)
     if response.stop_reason == "max_tokens":
         raise LLMError(
-            "Anthropic's response was cut off before finishing - try a smaller batch."
+            "Anthropic's response was cut off before finishing. Try again, or use a different AI model.", cut_off=True
         )
+    if response.stop_reason == "schema_enforcement_failed":
+        # Claude 5.6 models report this as a normal reply holding unusable text.
+        raise LLMError("Anthropic returned an answer in the wrong format. Please try again.")
 
     text_block = next((b for b in response.content if b.type == "text"), None)
     if text_block is None:
@@ -65,5 +68,5 @@ def complete_json(model, system, user, schema, max_tokens):
         messages=[{"role": "user", "content": user}],
         output_config={"format": {"type": "json_schema", "schema": schema}},
     )
-    parsed = _parsed_json(response)
-    return parsed, response.usage.input_tokens, response.usage.output_tokens
+    tokens = response.usage.input_tokens, response.usage.output_tokens
+    return parse_billed(_parsed_json, response, *tokens), *tokens

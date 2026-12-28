@@ -24,21 +24,37 @@ PROVIDERS = {
 }
 
 # provider id -> {model id: {input/output USD per million tokens (approximate,
-# for the cost estimate only), max_output_tokens}}. The first model listed for
+# for the cost estimate only), max_output_tokens, and for the estimate, where they
+# apply: thinks (it spends a good deal on reasoning before it answers, billed as output;
+# a model that can reason but barely does here is not marked) and chars_per_token
+# (its tokenizer makes more tokens of the same text)}}. The first model listed for
 # a provider is its default. A model not listed here is rejected by app.py.
+# The older models are no longer offered in the page, but stay here so that a run
+# made with one can still be resumed and priced.
 MODELS = {
     "anthropic": {
+        # Priced at the rate for prompts up to 100k tokens; a scoring chunk is far below that.
+        "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "max_output_tokens": 16000, "chars_per_token": 3},
+        "claude-sonnet-5-6": {"input": 2.00, "output": 10.00, "max_output_tokens": 16000, "chars_per_token": 3},
+        "claude-opus-5-6": {"input": 4.00, "output": 20.00, "max_output_tokens": 16000, "chars_per_token": 3},
+        # Older
         "claude-haiku-4-5": {"input": 1.00, "output": 5.00, "max_output_tokens": 16000},
         "claude-sonnet-5": {"input": 2.00, "output": 10.00, "max_output_tokens": 16000},
         "claude-opus-5": {"input": 5.00, "output": 25.00, "max_output_tokens": 16000},
     },
     "openai": {
         "gpt-6-luna": {"input": 0.10, "output": 0.50, "max_output_tokens": 16000},
+        "gpt-6.2-sol": {"input": 2.00, "output": 10.00, "max_output_tokens": 16000},
+        "gpt-6.3-astra": {"input": 8.00, "output": 40.00, "max_output_tokens": 16000},
+        # Older
         "gpt-6.1-sol": {"input": 2.00, "output": 10.00, "max_output_tokens": 16000},
         "gpt-6-astra": {"input": 10.00, "output": 50.00, "max_output_tokens": 16000},
     },
     "gemini": {
         "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50, "max_output_tokens": 16000},
+        "gemini-helium": {"input": 1.50, "output": 7.50, "max_output_tokens": 16000, "thinks": True},
+        "gemini-4-carbon": {"input": 4.00, "output": 20.00, "max_output_tokens": 16000, "thinks": True},
+        # Older
         "gemini-3.5-flash": {"input": 1.50, "output": 9.00, "max_output_tokens": 16000},
         # Priced at the rate for prompts up to 200k tokens; a scoring chunk is far below that.
         "gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00, "max_output_tokens": 16000},
@@ -46,6 +62,10 @@ MODELS = {
 }
 
 DEFAULT_PROVIDER = "anthropic"
+
+# The answer to a query expansion is short, but a model that thinks first spends
+# this same allowance on its thinking, so the cap leaves room for that.
+EXPAND_MAX_TOKENS = 8000
 
 
 def default_model(ai_api):
@@ -125,10 +145,16 @@ def _whole_number(value):
 
 
 def _complete_json(ai_api, model, system, user, schema, max_tokens):
-    """One provider call: (parsed_json, Usage)."""
-    parsed, input_tokens, output_tokens = _provider_module(ai_api).complete_json(
-        model, system, user, schema, max_tokens
-    )
+    """One provider call: (parsed_json, Usage). An LLMError for a reply that was billed but
+    could not be used carries its Usage."""
+    try:
+        parsed, input_tokens, output_tokens = _provider_module(ai_api).complete_json(
+            model, system, user, schema, max_tokens
+        )
+    except LLMError as exc:
+        if exc.tokens and any(exc.tokens):
+            exc.usage = Usage(*exc.tokens, model=model, provider=ai_api)
+        raise
     return parsed, Usage(input_tokens, output_tokens, model=model, provider=ai_api)
 
 
@@ -176,7 +202,7 @@ def expand_query(research_question, ai_api, model, n=4):
             "required": ["title", "queries"],
             "additionalProperties": False,
         },
-        max_tokens=1024,
+        max_tokens=EXPAND_MAX_TOKENS,
     )
     queries = parsed.get("queries") if isinstance(parsed, dict) else None
     if not isinstance(queries, list) or not all(isinstance(q, str) for q in queries):
@@ -226,6 +252,15 @@ NO_ABSTRACT_MAX_SCORE = _BRACKET_RANGES["tangential"][1]
 # abstract, so anything shorter than this counts as missing.
 MIN_ABSTRACT_CHARS = 100
 NO_JUDGMENT_RATIONALE = "The AI did not return a judgment for this paper."
+DECLINED_RATIONALE = "The AI provider's safety filters declined to read this paper, so it has no score."
+# When at least this many papers are sent and every one is declined, even alone, the cause is
+# taken to be the grading prompt (or the model), not the papers, and the run stops.
+ALL_DECLINED_MIN = 5
+CUT_OFF_RATIONALE = "The AI's answer about this paper was too long to finish, so it has no score."
+# A cut-off answer is billed for the whole output limit, so splitting stops after this many,
+# or, while no paper is graded yet, after a few more (enough to get past two bad papers).
+MAX_CUT_OFFS = 3
+MAX_CUT_OFFS_UNGRADED = 5
 
 
 def _usable_abstract(candidate):
@@ -324,54 +359,108 @@ def score_batch(grading_prompt, candidates, ai_api, model, examples=None, want_t
 
     A paper the model skips is retried once on its own. If it is skipped
     again it gets score None with an explanatory rationale, so the run can
-    finish instead of re-selecting the same unscored paper forever. If that
-    second call fails outright, the first call's grades are returned without
-    the skipped papers (which stay ungraded); a failure of the first call
-    raises."""
+    finish instead of re-selecting the same unscored paper forever. A batch
+    the model declines, or whose answer is cut off, is split to get past the
+    paper behind it, which gets score None as well if it fails alone (_grade). If a call fails outright once some papers are
+    graded, those grades are returned without the rest (which stay ungraded);
+    before that it raises, with everything billed so far in the error's `usage`."""
     if ai_api not in MODELS or model not in MODELS[ai_api]:
         raise LLMError(f"The model '{model}' ({ai_api}) is no longer supported.")
-    scores, usage, title = _score_call(
-        grading_prompt, candidates, ai_api, model, examples, want_title
-    )
-
-    missing = [c for c in candidates if str(c["id"]) not in scores]
-    if missing:
-        try:
-            retry_scores, retry_usage, _ = _score_call(
-                grading_prompt, missing, ai_api, model, examples, False
-            )
-        except LLMError as exc:
-            if not scores:
-                raise
-            # The first call's grades are already paid for, so keep them rather than throw them
-            # away (and pay for them again on a retry). The skipped papers are left out, not given
-            # "no judgment": they stay ungraded, and a later batch asks about them again.
-            if exc.usage is not None:
-                usage.add(exc.usage)
-            return scores, usage, title
-        scores.update(retry_scores)
-        usage.add(retry_usage)
+    usage = Usage(model=model, provider=ai_api)
+    scores, titles = {}, []
+    try:
+        _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage)
+        missing = [c for c in candidates if str(c["id"]) not in scores]
+        if missing:
+            _grade(grading_prompt, missing, ai_api, model, examples, False, scores, titles, usage)
+    except LLMError as exc:
+        if _any_graded(scores):
+            # These grades are already paid for, so keep them rather than throw them away (and
+            # pay for them again on a retry). The other papers are left out, not given "no
+            # judgment": they stay ungraded, and a later batch asks about them again.
+            return scores, usage, next(iter(titles), None)
+        if usage.input_tokens or usage.output_tokens:
+            exc.usage = usage
+        raise
 
     for c in candidates:
         scores.setdefault(
             str(c["id"]), {"score": None, "rationale": NO_JUDGMENT_RATIONALE}
         )
-    return scores, usage, title
+    return scores, usage, next(iter(titles), None)
 
 
-# What a cost estimate assumes. About four characters make a token in English text; each call
+def _any_graded(scores):
+    return any(s["score"] is not None for s in scores.values())
+
+
+def _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage):
+    """Ask about `candidates`, adding what comes back to `scores`, a title (if wanted) to
+    `titles` and every call's tokens to `usage` as it goes, so all are right even when a later
+    call raises.
+
+    One paper can make a model decline the whole batch, and a batch can need a longer answer than
+    the output limit allows. The same batch would fail again on every retry, so it is halved, down
+    to a paper that fails alone, which gets score None. The halves wait behind the other groups, so
+    the good papers are graded before a bad one is narrowed down. It raises if every paper of a
+    batch of ALL_DECLINED_MIN or more is declined, or after too many cut-off answers (MAX_CUT_OFFS)
+    with papers still waiting."""
+    declined = cut_offs = 0
+    groups = [candidates]
+    while groups:
+        group = groups.pop(0)
+        try:
+            graded, call_usage, call_title = _score_call(
+                grading_prompt, group, ai_api, model, examples, want_title and not titles
+            )
+        except LLMError as exc:
+            if exc.usage is not None:
+                usage.add(exc.usage)
+            if not (exc.declined or exc.cut_off):
+                raise
+            if len(group) > 1:
+                middle = len(group) // 2
+                groups += [group[:middle], group[middle:]]
+            else:
+                declined += exc.declined
+                rationale = DECLINED_RATIONALE if exc.declined else CUT_OFF_RATIONALE
+                scores[str(group[0]["id"])] = {"score": None, "rationale": rationale}
+            cut_offs += exc.cut_off
+            cap = MAX_CUT_OFFS if _any_graded(scores) else MAX_CUT_OFFS_UNGRADED
+            if exc.cut_off and cut_offs >= cap and groups:
+                raise
+            continue
+        usage.add(call_usage)
+        scores.update(graded)
+        if call_title:
+            titles.append(call_title)
+    if declined == len(candidates) >= ALL_DECLINED_MIN:
+        raise LLMError(
+            "The AI declined to grade any of these papers. Its safety filters may object to the "
+            "grading prompt or the topic. Try a new evaluation with a different AI model."
+        )
+
+
+# What a cost estimate assumes. About four characters make a token in English text (fewer for
+# a model with its own chars_per_token); each call
 # also carries the output schema and instructions (a rough fixed size); and the model writes
 # a few sentences of comparison per paper (about 150 tokens) unless the user's earlier
-# runs show what that model really writes. About a tenth of papers are skipped by the model
-# and asked again, so the input is counted a tenth over.
+# runs show what that model really writes. A model marked "thinks" is billed for that too, by
+# THINKING_TOKENS_PER_PAPER. In test runs on one dataset (40 to 91 papers a model) Gemini Helium
+# wrote about 330 tokens a paper in all, and the newest Claude and OpenAI models 75 to 135,
+# thinking included, which is why those are not marked. Gemini 4 Carbon is unmeasured. About a
+# tenth of papers are skipped by the model and asked again, so the input is counted a tenth over.
 CHARS_PER_TOKEN = 4
 CALL_OVERHEAD_TOKENS = 400
 DEFAULT_OUTPUT_TOKENS_PER_PAPER = 150
+THINKING_TOKENS_PER_PAPER = 250
 RETRY_SHARE = 0.10
 
 
-def _tokens(chars):
-    return chars / CHARS_PER_TOKEN
+def _default_output_tokens(rates):
+    """The guess for one paper, for a model none of the user's runs has measured yet."""
+    written = DEFAULT_OUTPUT_TOKENS_PER_PAPER * CHARS_PER_TOKEN / rates.get("chars_per_token", CHARS_PER_TOKEN)
+    return written + (THINKING_TOKENS_PER_PAPER if rates.get("thinks") else 0)
 
 
 def estimate_scoring_cost(
@@ -392,9 +481,10 @@ def estimate_scoring_cost(
         for c in candidates
     ]
     chunks = [paper_chars[i : i + chunk_size] for i in range(0, len(paper_chars), chunk_size)]
-    input_tokens = sum(CALL_OVERHEAD_TOKENS + _tokens(fixed_chars + sum(chunk)) for chunk in chunks)
+    chars_per_token = rates.get("chars_per_token", CHARS_PER_TOKEN)
+    input_tokens = sum(CALL_OVERHEAD_TOKENS + (fixed_chars + sum(chunk)) / chars_per_token for chunk in chunks)
     input_tokens *= 1 + RETRY_SHARE
-    per_paper = output_tokens_per_paper or DEFAULT_OUTPUT_TOKENS_PER_PAPER
+    per_paper = output_tokens_per_paper or _default_output_tokens(rates)
     output_tokens = per_paper * len(candidates)
     return {
         "papers": len(candidates),
@@ -466,10 +556,10 @@ def _score_call(grading_prompt, candidates, ai_api, model, examples=None, want_t
     )
     title = None
     if want_title:
-        title = _clean_title(parsed.get("title"))
+        title = _clean_title(parsed.get("title")) if isinstance(parsed, dict) else None
     rows = parsed.get("scores") if isinstance(parsed, dict) else None
     if not isinstance(rows, list):
-        raise LLMError("The AI returned grades in an unexpected format.")
+        raise LLMError("The AI returned grades in an unexpected format.", usage=usage)
     scores = {}
     for row in rows:
         # A malformed row is skipped and the paper is retried by score_batch

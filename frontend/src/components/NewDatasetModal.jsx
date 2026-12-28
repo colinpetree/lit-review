@@ -4,14 +4,13 @@ import { useSettingsModal } from './SettingsModalProvider'
 import Modal from './Modal'
 import ConfirmModal from './ConfirmModal'
 import { useJobs } from './JobsProvider'
-import AiModelSelect, { hasConfiguredProvider, defaultAiChoice } from './AiModelSelect'
+import AiModelSelect, { hasConfiguredProvider, defaultAiChoice, usableAiChoice } from './AiModelSelect'
 import AutoGrowTextarea from './AutoGrowTextarea'
 import Checkbox from './Checkbox'
 import DateRangeField from './DateRangeField'
 import useConfiguredProviders from '../lib/useConfiguredProviders'
 import { getPubMedEnabled } from '../lib/pubmedSetting'
 import { DEFAULT_SOURCES, PAPER_SOURCES } from '../lib/paperSources'
-import { MODELS_BY_PROVIDER } from '../lib/models'
 import { loadDiscoverSettings, saveDiscoverSettings } from '../lib/discoverSettings'
 import { datasetSizeOptions, estimateText, normalizeSearchLimit } from '../lib/searchLimit'
 import Combobox from './Combobox'
@@ -62,11 +61,7 @@ export default function NewDatasetModal({ onClose }) {
 
   const configured = hasConfiguredProvider(providers)
   // A remembered model that's no longer listed or configured falls back to the default.
-  const choiceUsable =
-    aiChoice &&
-    providers?.[aiChoice.ai_api] &&
-    MODELS_BY_PROVIDER[aiChoice.ai_api]?.some((m) => m.id === aiChoice.ai_model)
-  const choice = choiceUsable ? aiChoice : defaultAiChoice(providers)
+  const choice = usableAiChoice(aiChoice, providers) || defaultAiChoice(providers)
 
   // The selected sources that can actually be used right now: a remembered one
   // whose key has since been removed (or which no longer exists) is dropped,

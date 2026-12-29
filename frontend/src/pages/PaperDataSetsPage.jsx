@@ -207,7 +207,7 @@ export default function PaperDataSetsPage() {
                 </Card>
               </Link>
               <DatasetMenu
-                className="absolute right-5 top-[22px]"
+                className="absolute right-5 top-[1.375rem]"
                 dataset={d}
                 onRenamed={(name) => renameDataset(d.id, name)}
                 onDelete={() => deleteDataset(d.id)}

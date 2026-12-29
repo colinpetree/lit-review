@@ -59,6 +59,38 @@ html {
   background-color: rgb(var(--page));
 }
 
+/* Text size. Everything in the app is sized in rem, so the root font size scales all of it.
+   Up to a 1600px window it is the browser's own size; from there it grows with the window
+   (1vw is 16px at exactly 1600px, so nothing jumps) to 1.5x at 2400px. max(100%, ...) keeps a
+   larger browser default font as a floor. Settings, Appearance multiplies that (lib/textSize.js).
+   Media queries ignore the root font size, so breakpoints do not move; a layout that must know
+   the real room uses a variant such as side-panel: (tailwind.config.js). */
+html {
+  font-size: calc(max(100%, min(1vw, 24px)) * var(--text-scale, 1));
+}
+html[data-text-size='large'] {
+  --text-scale: 1.15;
+}
+html[data-text-size='xlarge'] {
+  --text-scale: 1.3;
+}
+
+/* Icons are sized in px by attribute (lucide's size={16} writes width="16"), which would not
+   scale. These move them to rem with no specificity, so a size class on an icon still wins. A
+   new icon size needs a row in both lists (lib/textSize.test.js checks). */
+:where(svg, img):where([width='12']) { width: 0.75rem; }
+:where(svg, img):where([width='13']) { width: 0.8125rem; }
+:where(svg, img):where([width='14']) { width: 0.875rem; }
+:where(svg, img):where([width='16']) { width: 1rem; }
+:where(svg, img):where([width='18']) { width: 1.125rem; }
+:where(svg, img):where([width='24']) { width: 1.5rem; }
+:where(svg, img):where([height='12']) { height: 0.75rem; }
+:where(svg, img):where([height='13']) { height: 0.8125rem; }
+:where(svg, img):where([height='14']) { height: 0.875rem; }
+:where(svg, img):where([height='16']) { height: 1rem; }
+:where(svg, img):where([height='18']) { height: 1.125rem; }
+:where(svg, img):where([height='24']) { height: 1.5rem; }
+
 /* Unclassed text is gray-800 too, so nothing in the app is darker. */
 body {
   color: rgb(var(--gray-800));
@@ -90,12 +122,12 @@ input:-webkit-autofill {
    or provider logo (ProviderIcons.jsx, which carry .provider-icon) that is a direct
    child of a flex row (icon-only buttons here are not flex, so they are unaffected).
    Larger text needs a larger nudge: a parent can set --icon-nudge (for example
-   `[--icon-nudge:-1px]`, as the settings card titles do). */
+   `[--icon-nudge:-0.0625rem]`, as the settings card titles do). */
 .flex > svg.lucide,
 .inline-flex > svg.lucide,
 .flex > .provider-icon,
 .inline-flex > .provider-icon {
-  translate: 0 var(--icon-nudge, -0.5px);
+  translate: 0 var(--icon-nudge, -0.03125rem);
 }
 
 /* Narrow scrollbar on the app's inner scrolling areas (sidebar, lists, dropdowns),

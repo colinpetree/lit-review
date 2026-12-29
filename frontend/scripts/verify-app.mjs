@@ -9,7 +9,7 @@
 // The walk, in the light theme:
 //   lists in table and card view; a dataset: exclude and include a paper, mark it read,
 //   rename the dataset, export CSV; an evaluation: set a paper's relevance, export RIS and
-//   BibTeX; Settings: every section, the theme surviving a reload, save and remove an AI
+//   BibTeX; Settings: every section, the theme and text size surviving a reload, save and remove an AI
 //   key, download a backup; delete a dataset, restore it from Deleted Items; a page reload
 //   on a client route; an unknown /api path is a JSON 404.
 // Then a read-only tour of the same pages in the dark theme.
@@ -229,6 +229,28 @@ async function fullWalk(page) {
   await page.getByRole('link', { name: 'Paper Datasets' }).first().waitFor()
   expect(await page.evaluate(() => document.documentElement.classList.contains('dark')), 'the dark theme did not survive a reload')
   await page.evaluate(() => window.localStorage.setItem('theme', 'light'))
+  await page.reload()
+
+  step('Settings: the text grows with a wide window, and a chosen text size survives a reload')
+  const rootSize = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
+  const near = (size, wanted) => Math.abs(size - wanted) < 0.1
+  expect(near(await rootSize(), 16), `the text size at 1400px wide is ${await rootSize()}px, not 16px`)
+  await page.setViewportSize({ width: 1920, height: 900 })
+  expect(near(await rootSize(), 19.2), `the text size at 1920px wide is ${await rootSize()}px, not 19.2px`)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByText('Appearance', { exact: true }).click()
+  await chooseOption(settings, 'Standard', 'Extra large')
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await page.getByRole('link', { name: 'Paper Datasets' }).first().waitFor()
+  expect(near(await rootSize(), 24.96), `Extra large at 1920px wide is ${await rootSize()}px, not 24.96px`)
+  const overflow = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    return main.scrollWidth - main.clientWidth
+  })
+  expect(overflow <= 0, `the page is ${overflow}px wider than the window at Extra large`)
+  await page.evaluate(() => window.localStorage.removeItem('text-size'))
+  await page.setViewportSize({ width: 1400, height: 900 })
   await page.reload()
 
   step('delete a dataset, then restore it from Deleted Items')

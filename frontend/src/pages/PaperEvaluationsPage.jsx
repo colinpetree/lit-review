@@ -135,7 +135,7 @@ export default function PaperEvaluationsPage() {
               </Card>
             </Link>
             <RunMenu
-              className="absolute right-5 top-[22px]"
+              className="absolute right-5 top-[1.375rem]"
               run={run}
               onRenamed={(name) => renameRun(run.id, name)}
               onDelete={() => deleteRun(run.id)}

@@ -56,7 +56,7 @@ Then open **Paper Datasets**, click **+ New Dataset**, describe your research qu
 - Closing the Lit Review window (the X) does not quit it. It keeps running in the background, so a search or grading run carries on. You will see its icon near the clock (Windows, where it may be hidden behind the small **^** arrow) or in the menu bar at the top of the screen (Mac). On a Mac it also stays in the Dock.
 - To open the window again, click the icon (Windows), click Lit Review in the Dock (Mac), double-click **Lit Review** again, or use the icon's **Open Lit Review**.
 - To quit, use the icon's **Quit** (right-click the icon on Windows; on a Mac you can also press **Cmd+Q**). If it is in the middle of searching or grading, it asks first.
-- The icon's **Open in browser** opens Lit Review in your web browser instead, if you prefer that. Settings you chose in the browser before (such as dark mode) are kept separately from the window's, so set them again in the window.
+- The icon's **Open in browser** opens Lit Review in your web browser instead, if you prefer that. Settings you chose in the browser before (such as dark mode or text size) are kept separately from the window's, so set them again in the window.
 
 ## Your data
 
@@ -90,4 +90,4 @@ If an update is interrupted at the worst moment, the old program may be left as 
 
 ## Removing it
 
-Quit Lit Review, then delete the program (the **Lit Review** folder on Windows, or **Lit Review** in Applications on a Mac). Your data stays in the data folder above until you delete that too. (On a Mac, the window's own small settings, such as dark mode, are kept by macOS in the WebKit folder inside your Library folder, not in the data folder.)
+Quit Lit Review, then delete the program (the **Lit Review** folder on Windows, or **Lit Review** in Applications on a Mac). Your data stays in the data folder above until you delete that too. (On a Mac, the window's own small settings, such as dark mode and text size, are kept by macOS in the WebKit folder inside your Library folder, not in the data folder.)

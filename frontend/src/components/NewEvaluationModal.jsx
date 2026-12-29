@@ -275,7 +275,7 @@ export default function NewEvaluationModal({ onClose, initialDatasetIds = [] }) 
             <Checkbox checked={includeRetracted} onChange={setIncludeRetracted}>
               Include retracted papers
             </Checkbox>
-            <p className="mt-1 pl-[26px] text-xs text-gray-400">
+            <p className="mt-1 pl-[1.625rem] text-xs text-gray-400">
               Papers a source says were retracted are left out of the evaluation unless this is checked.
             </p>
           </div>

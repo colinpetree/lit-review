@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronRight, MoreHorizontal } from 'lucide-react'
+import { remToPx } from '../lib/textSize'
 
-const FLYOUT_WIDTH = 176 // matches the flyout's w-44
+const FLYOUT_REM = 11 // matches the flyout's w-44
 
 const itemClass = (danger) =>
   `flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-gray-50 ${danger ? 'text-red-600 dark:text-red-400' : 'text-gray-700'}`
@@ -17,7 +18,7 @@ function SubmenuItem({ label, icon: Icon, submenu, onPick }) {
 
   const show = () => {
     const rect = rowRef.current?.getBoundingClientRect()
-    setFlip(Boolean(rect) && rect.right + FLYOUT_WIDTH > window.innerWidth - 8)
+    setFlip(Boolean(rect) && rect.right + remToPx(FLYOUT_REM) > window.innerWidth - 8)
     setOpen(true)
   }
 

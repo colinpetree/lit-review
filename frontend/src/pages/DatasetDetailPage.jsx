@@ -603,8 +603,8 @@ export default function DatasetDetailPage() {
                 where the sidebar, the column and this panel all fit; on a narrower
                 window it takes its place in the page, above the paper list. */}
             {showLookupPanel ? (
-              <aside className="mt-6 min-[1560px]:absolute min-[1560px]:inset-y-0 min-[1560px]:left-full min-[1560px]:mt-0 min-[1560px]:ml-6 min-[1560px]:w-64">
-                <div className="rounded-lg border border-gray-200 bg-surface p-4 shadow-sm min-[1560px]:sticky min-[1560px]:top-6">
+              <aside className="mt-6 side-panel:absolute side-panel:inset-y-0 side-panel:left-full side-panel:mt-0 side-panel:ml-6 side-panel:w-64">
+                <div className="rounded-lg border border-gray-200 bg-surface p-4 shadow-sm side-panel:sticky side-panel:top-6">
                   <h2 className="mb-3 text-lg font-semibold text-gray-800">Missing Abstracts</h2>
                   {lookingUp ? (
                     <>

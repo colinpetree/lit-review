@@ -705,10 +705,20 @@ colors are NOT remapped (a shade is both text and solid fill), so colored text a
 explicit `dark:` variant (for example `text-blue-600 dark:text-blue-400`); solid `bg-blue-600`
 buttons stay the same in both themes.
 
+Text size: `index.css` sets the root font size, normal up to a 1600px window, then growing with it to 1.5x at
+2400px, times the Text size choice (Standard, Large, Extra large; Settings, Appearance; `lib/textSize.js`, a
+`data-text-size` attribute on `<html>` that `index.html` also applies before first paint). Everything scales
+because it is in rem, so **size things in rem, not px** (`w-[17rem]`, never `w-[272px]`); borders, scrollbars and
+scroll-trigger distances stay px. Script that works out a position uses `remToPx`. An icon's `size={n}` is turned
+into rem by a rule per size in `index.css` (a test names a missing one). Breakpoints do not move with the text, so
+the dataset page's Missing Abstracts panel uses the `side-panel:` variant (`tailwind.config.js`), whose width depends
+on the choice. Zooming a wide window partly cancels the automatic growth (it makes the window narrower in CSS px),
+which is known and accepted.
+
 Fonts match the earlier project: Source Sans 3 and Source Code Pro, self-hosted
 via `@fontsource` (latin subset, imported at the top of `src/index.css`) and mapped to
 `--font-sans`/`--font-mono` in the `@theme` block. No serif is installed because nothing
 uses one. `index.css` also nudges any lucide icon, or provider logo from `ProviderIcons.jsx`
-(class `provider-icon`), that is a direct child of a `.flex` or `.inline-flex` by `-0.5px`, because Source Sans 3's line box makes text sit slightly above
+(class `provider-icon`), that is a direct child of a `.flex` or `.inline-flex` by `-0.5px` (in rem), because Source Sans 3's line box makes text sit slightly above
 a centered icon. That rule is unlayered, so it overrides `translate-*` utilities on such
 icons; put those icons in a non-flex wrapper (as the absolute-positioned search icons are).

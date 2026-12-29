@@ -1,4 +1,5 @@
 import defaultTheme from 'tailwindcss/defaultTheme'
+import plugin from 'tailwindcss/plugin'
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -23,5 +24,16 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addVariant }) => {
+      // A window wide enough for the sidebar, the page's column and a panel beside it. Those need
+      // about 1520px times the text scale, plus a scrollbar. The automatic scaling (index.css)
+      // always leaves that much, but a larger Text size does not until its growth has stopped.
+      addVariant('side-panel', [
+        '@media (min-width: 1560px) { html:not([data-text-size]) & }',
+        '@media (min-width: 2640px) { html[data-text-size="large"] & }',
+        '@media (min-width: 3000px) { html[data-text-size="xlarge"] & }',
+      ])
+    }),
+  ],
 }

@@ -421,6 +421,22 @@ against real copies on spare ports works well.
   `<paper>`/`<example>` tags with `<title>`/`<abstract>`, `_fence` defuses any of those tag names
   inside the text (other `<` is left alone), and the system prompt tells the model to ignore
   instructions in them. Keep that structure when changing the prompt.
+- **Streamed grading** (`llm.score_batch(on_live=...)`, `providers/*.complete_json(on_text=...)`,
+  `live_grades.py`). Grading replies are streamed so the evaluation's page shows each paper's reasoning and
+  grade as it is written; query expansion is not. How a reply ended is only known at its end (Claude's
+  `schema_enforcement_failed` means discard all of it), so streamed grades are **provisional**: they live in
+  memory (`live_grades`, one entry per run being graded) and a batch is still saved, with its cost, in one
+  transaction when it is over. Nothing but the page may read them. `llm._ReplyReader` reads the partial JSON
+  with `jiter`; a row counts only once the next one has started, since a half-arrived 85 reads as 8, and live
+  and final rows go through the same `_graded_rows`. A reply that lost its connection or was cut off keeps the
+  papers it finished (only the rest are asked about again); a refused or wrongly formatted one loses them all.
+  After a lost connection the job saves those grades and then waits and retries like any other passing failure
+  (`_score_next_chunk(raise_interrupted=True)`): asking again at once would bill nearly the whole batch each time.
+  A stream that broke off is costed from what the provider had reported (Gemini's running total includes
+  thinking) and, for what is missing, from its text. Mid-stream errors look
+  different in each SDK (Anthropic: status 200, so the type decides; OpenAI: a plain `APIError`; Gemini: raised
+  from the loop), which `tests/test_streaming.py` covers through the real SDKs. An account OpenAI will not let
+  stream a model falls back to one whole reply.
 - `db.py` - stdlib `sqlite3` (no ORM), short-lived connection per call, a module `_LOCK`
   serializing writes. DB lives in the platformdirs user-data dir, not the repo, in a folder named
   `credentials.APP_NAME` = `Lit Review` (also the saved keys' folder; `appauthor=False` keeps Windows to one
@@ -596,11 +612,17 @@ units inside `ctx.unit()`.
   queued/running jobs, so the quit prompt and the updater know.
 - *Pages* follow jobs through `JobsProvider` (polls `GET /api/jobs`, 2.5 s while any is active, 20 s
   otherwise; a failed poll keeps the last answer). It exposes `statusKey` (a job started, stopped or
-  ended) and `progressKey` (one moved along): lists reload on `statusKey`, detail pages on either (at most
-  every 3 s), always quietly, so a failed reload never replaces what is showing. A full-page error is for
+  ended) and `progressKey` (one moved along): lists reload on `statusKey`, the dataset
+  page on either, the run page on `statusKey` and its live grades (at most every 3 s), always quietly, so a failed reload never replaces what is showing. A full-page error is for
   the first load only.
+- *Live grades:* while a run is graded its page asks `GET /api/analysis-runs/<id>/live` every 400 ms
+  (`lib/useLiveGrades.js`), not over one long connection, which would sit in the request gate and hold up a
+  restore or an update. A new `batch` number means the last one was saved, so the run is loaded again; the
+  saved batch's grades stay up until that load arrives. `LiveGradingPanel` shows the paper being judged and the
+  last grades, and `overlayLiveGrades` puts them on the list's cards as `provisional` (no relevance or example
+  yet), except while the user has scrolled past the panel, when the list keeps still until a batch is saved.
 
-- A `prompt` (name + description/ideal research paper contents) is reusable across datasets. Each
+- A `prompt` (name + `description`, the prompt text, labelled "Grading prompt") is reusable across datasets. Each
   run points at one via `prompt_id` but keeps its own snapshot: `grading_prompt` (the text)
   and `examples_snapshot` (the examples used), so editing a prompt never changes old runs.
   `prompt_example` rows are added only from a run's results ("Mark as example", which

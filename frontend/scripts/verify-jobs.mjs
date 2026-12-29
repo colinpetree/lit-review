@@ -5,8 +5,9 @@
 //   2. New Dataset -> its search and abstract lookup run as jobs -> the dataset fills in
 //   3. New Evaluation with the spending question set to "always ask" -> the estimate shows,
 //      the confirmation appears, Run evaluation
-//   4. stop the grading halfway from the run's menu, see it stop, Resume, see it finish
-//   5. export the results as CSV
+//   4. see grades on its page while the first batch is still being written
+//   5. stop the grading halfway from the run's menu, see it stop, Resume, see it finish
+//   6. export the results as CSV
 //
 // Usage: node scripts/verify-jobs.mjs --base URL --token SECRET [--artifacts dir]
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -100,8 +101,20 @@ async function main() {
     await page.getByRole('button', { name: 'Run evaluation', exact: true }).click()
     const run = await waitFor(async () => (await api('/api/analysis-runs')).json?.runs?.[0], 'the evaluation was not created')
 
-    step('stop the grading halfway, then resume it')
+    step('grades show while the AI is still writing them')
     await page.goto(`${BASE}/evaluations/${run.id}`)
+    await page.getByText('Just graded').waitFor()
+    await page.getByText(/The paper measures coral/).first().waitFor()
+    await page.getByText(/^\d+\/100$/).first().waitFor()
+    // The first batch waits for nothing here, so a grade on the page before 20 are saved came from the stream.
+    const early = (await api(`/api/analysis-runs/${run.id}`)).json.results.length
+    if (early > 0) fail(`the page showed no grade until ${early} were saved`)
+    if (ARTIFACTS) {
+      mkdirSync(ARTIFACTS, { recursive: true })
+      await page.screenshot({ path: join(ARTIFACTS, 'live-grading.png') })
+    }
+
+    step('stop the grading halfway, then resume it')
     await waitFor(async () => {
       const r = (await api(`/api/analysis-runs/${run.id}`)).json
       return r.results.length > 0 && r.remaining > 0

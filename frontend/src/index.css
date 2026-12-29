@@ -168,3 +168,37 @@ select:focus {
 textarea {
   resize: none;
 }
+
+/* A paper that has just been graded: a tint that fades (PaperCard's `fresh`). */
+@keyframes just-graded {
+  from {
+    background-color: rgb(59 130 246 / 0.18);
+    border-color: rgb(59 130 246 / 0.7);
+  }
+}
+.just-graded {
+  animation: just-graded 1.6s ease-out;
+}
+
+/* The caret after reasoning that is still being written (LiveGradingPanel). */
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.typing-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background-color: rgb(var(--gray-500));
+  animation: caret-blink 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .just-graded,
+  .typing-caret {
+    animation: none;
+  }
+}

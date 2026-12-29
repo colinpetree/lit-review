@@ -30,7 +30,7 @@ export default function NewEvaluationModal({ onClose, initialDatasetIds = [] }) 
   const [gradingPrompt, setGradingPrompt] = useState('')
   // Retracted papers are not graded (and paid for) unless the user asks for them.
   const [includeRetracted, setIncludeRetracted] = useState(false)
-  // NEW_PROMPT (write the ideal research paper contents below) or a saved prompt's id.
+  // NEW_PROMPT (write a new one below) or a saved prompt's id.
   const [promptChoice, setPromptChoice] = useState(NEW_PROMPT)
   const [prompts, setPrompts] = useState([])
   // Starts from the model of the last run (saved when a run starts); one that is
@@ -241,7 +241,7 @@ export default function NewEvaluationModal({ onClose, initialDatasetIds = [] }) 
 
           {isNewPrompt ? (
             <div>
-              <label className="block text-sm font-medium text-gray-700">Ideal research paper contents</label>
+              <label className="block text-sm font-medium text-gray-700">New prompt</label>
               <AutoGrowTextarea
                 value={gradingPrompt}
                 onChange={(e) => setGradingPrompt(e.target.value)}

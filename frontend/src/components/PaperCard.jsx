@@ -122,7 +122,8 @@ function EditForm({ result, onSave, onCancel }) {
 // (dataset page only) enables the Exclude/Include toggle; an excluded paper
 // (result.excluded) is shown grayed out. onToggleRead enables Mark as read/unread
 // (global to the paper). onSetRelevance (run results only) enables the
-// Relevant/Neutral/Not Relevant choice for a graded paper.
+// Relevant/Neutral/Not Relevant choice for a graded paper. Neither is offered for a grade that is
+// not saved yet (result.provisional). `fresh` briefly tints a card that has just been graded.
 const RELEVANCE_CHOICES = [
   { value: 'relevant', label: 'Relevant', icon: ThumbsUp },
   { value: 'neutral', label: 'Neutral', icon: CircleSlash2 },
@@ -136,6 +137,7 @@ export default function PaperCard({
   onToggleExclude,
   onToggleRead,
   onSetRelevance,
+  fresh = false,
 }) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -147,7 +149,7 @@ export default function PaperCard({
 
   const menuItems = []
   if (onUpdate) menuItems.push({ label: 'Edit', icon: Pencil, onClick: () => setEditing(true) })
-  if (onMarkExample && result.score != null && !result.is_example) {
+  if (onMarkExample && result.score != null && !result.provisional && !result.is_example) {
     menuItems.push({ label: 'Mark as example', icon: BookmarkPlus, onClick: () => setMarkingExample(true) })
   }
 
@@ -158,7 +160,7 @@ export default function PaperCard({
       onClick: () => onToggleRead(result),
     })
   }
-  if (onSetRelevance && result.score != null) {
+  if (onSetRelevance && result.score != null && !result.provisional) {
     const current = result.relevance || 'neutral'
     menuItems.push({
       label: 'Relevance',
@@ -195,7 +197,7 @@ export default function PaperCard({
 
   return (
     <li
-      className={`rounded-lg p-4 border ${
+      className={`rounded-lg p-4 border ${fresh ? 'just-graded' : ''} ${
         faded
           ? 'border-gray-100 bg-gray-100'
           : result.relevance === 'relevant'

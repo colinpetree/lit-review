@@ -1,12 +1,18 @@
 """Claude via the `anthropic` SDK."""
 
 import json
+from contextlib import contextmanager
 
 import anthropic
+import httpx2
 
 import credentials
 
-from . import LLMError, error_reason, limit_error, parse_billed
+from . import LLMError, dropped, error_reason, limit_error, parse_billed, tokens_so_far
+
+# An error sent in the middle of a stream comes with the stream's own status (200), so its type is
+# what says whether asking again could work.
+_PASSING_ERRORS = {"overloaded_error", "api_error", "timeout_error"}
 
 
 def _client():
@@ -19,17 +25,52 @@ def _client():
     return anthropic.Anthropic(api_key=key)
 
 
-def _call(client, **kwargs):
+@contextmanager
+def _errors_as_llm_errors():
     try:
-        return client.messages.create(**kwargs)
+        yield
     except anthropic.AuthenticationError as exc:
         raise LLMError("Anthropic rejected the API key - check it in Settings.") from exc
     except anthropic.RateLimitError as exc:
         raise limit_error("Anthropic", error_reason(exc)) from exc
     except anthropic.APIStatusError as exc:
-        raise LLMError(f"Anthropic API error: {exc.message}", retryable=exc.status_code >= 500) from exc
+        if exc.type == "rate_limit_error":
+            raise limit_error("Anthropic", error_reason(exc)) from exc
+        raise LLMError(
+            f"Anthropic API error: {exc.api_message or exc.message}",
+            retryable=exc.status_code >= 500 or exc.type in _PASSING_ERRORS,
+        ) from exc
     except anthropic.APIConnectionError as exc:
         raise LLMError("Failed to reach Anthropic. Check your network connection.", retryable=True) from exc
+    except httpx2.TransportError as exc:
+        # A connection lost while a stream is being read comes through the SDK unwrapped.
+        raise dropped("Anthropic") from exc
+
+
+def _call(client, **kwargs):
+    with _errors_as_llm_errors():
+        return client.messages.create(**kwargs)
+
+
+def _stream(client, on_text, **kwargs):
+    """The same finished message _call returns, with on_text told of the text as it arrives."""
+    message = None
+
+    def tokens():
+        return (message.usage.input_tokens, message.usage.output_tokens) if message else (0, 0)
+
+    with tokens_so_far(tokens):
+        with _errors_as_llm_errors(), client.messages.stream(**kwargs) as stream:
+            for event in stream:
+                if event.type == "message_start":
+                    message = stream.current_message_snapshot
+                elif event.type == "text":
+                    on_text(event.snapshot)
+            if message is not None:
+                message = stream.current_message_snapshot
+        if message is None or message.stop_reason is None:
+            raise dropped("Anthropic")
+    return message
 
 
 def _parsed_json(response):
@@ -58,15 +99,15 @@ def _parsed_json(response):
         raise LLMError(f"Anthropic returned unparseable JSON: {exc}") from exc
 
 
-def complete_json(model, system, user, schema, max_tokens):
+def complete_json(model, system, user, schema, max_tokens, on_text=None):
     client = _client()
-    response = _call(
-        client,
+    request = dict(
         model=model,
         max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
         output_config={"format": {"type": "json_schema", "schema": schema}},
     )
+    response = _stream(client, on_text, **request) if on_text else _call(client, **request)
     tokens = response.usage.input_tokens, response.usage.output_tokens
     return parse_billed(_parsed_json, response, *tokens), *tokens

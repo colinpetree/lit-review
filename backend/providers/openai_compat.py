@@ -2,12 +2,15 @@
 `base_url` and `strict_schema_models` let another compatible host reuse it."""
 
 import json
+from contextlib import contextmanager
+from types import SimpleNamespace
 
+import httpx2
 import openai
 
 import credentials
 
-from . import LLMError, error_reason, limit_error, parse_billed
+from . import LLMError, dropped, error_reason, limit_error, parse_billed
 
 
 class OpenAICompatProvider:
@@ -32,9 +35,10 @@ class OpenAICompatProvider:
             )
         return openai.OpenAI(api_key=key, base_url=self.base_url)
 
-    def _create(self, client, **kwargs):
+    @contextmanager
+    def _errors_as_llm_errors(self):
         try:
-            return client.chat.completions.create(**kwargs)
+            yield
         except openai.AuthenticationError as exc:
             raise LLMError(f"{self.label} rejected the API key - check it in Settings.") from exc
         except openai.PermissionDeniedError as exc:
@@ -57,6 +61,51 @@ class OpenAICompatProvider:
             raise LLMError(f"{self.label} API error: {exc.message}", retryable=exc.status_code >= 500) from exc
         except openai.APIConnectionError as exc:
             raise LLMError(f"Failed to reach {self.label}. Check your network connection.", retryable=True) from exc
+        except openai.APIError as exc:
+            # An error sent in the middle of a stream has no status, only a code and a message.
+            if exc.code == "invalid_prompt":
+                raise LLMError(f"{self.label} declined to process this request.", declined=True) from exc
+            if exc.code == "rate_limit_exceeded":
+                raise limit_error(self.label, error_reason(exc)) from exc
+            retryable = exc.code != "insufficient_quota" and not isinstance(exc, openai.APIResponseValidationError)
+            raise LLMError(f"{self.label} API error: {exc.message}", retryable=retryable) from exc
+        except httpx2.TransportError as exc:
+            # A connection lost while a stream is being read comes through the SDK unwrapped.
+            raise dropped(self.label) from exc
+
+    def _create(self, client, **kwargs):
+        with self._errors_as_llm_errors():
+            return client.chat.completions.create(**kwargs)
+
+    def _stream(self, client, on_text, **kwargs):
+        """The finished reply, in the parts of _create's shape that complete_json reads, with
+        on_text told of the text as it arrives."""
+        content, refusal, finish_reason, usage = "", "", None, None
+        with self._errors_as_llm_errors():
+            try:
+                stream = client.chat.completions.create(
+                    **kwargs, stream=True, stream_options={"include_usage": True}
+                )
+            except openai.BadRequestError as exc:
+                if "stream" not in f"{exc.param} {exc.message}".lower():
+                    raise
+                # Some accounts may not stream some models. The grades then arrive all at once.
+                return client.chat.completions.create(**kwargs)
+            with stream:
+                for chunk in stream:
+                    usage = chunk.usage or usage  # on its own at the end, with no choices
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    finish_reason = choice.finish_reason or finish_reason
+                    refusal += choice.delta.refusal or ""
+                    if choice.delta.content:
+                        content += choice.delta.content
+                        on_text(content)
+        if finish_reason is None:
+            raise dropped(self.label)
+        message = SimpleNamespace(content=content, refusal=refusal)
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason=finish_reason, message=message)], usage=usage)
 
     def _parsed_json(self, response):
         """The JSON object in a response, raising LLMError for a refusal, a
@@ -77,7 +126,7 @@ class OpenAICompatProvider:
         except json.JSONDecodeError as exc:
             raise LLMError(f"{self.label} returned unparseable JSON: {exc}") from exc
 
-    def complete_json(self, model, system, user, schema, max_tokens):
+    def complete_json(self, model, system, user, schema, max_tokens, on_text=None):
         client = self._client()
         if self.strict_schema_models is None or model in self.strict_schema_models:
             response_format = {
@@ -90,8 +139,7 @@ class OpenAICompatProvider:
                 f"{system}\n\nRespond with only a JSON object that matches this JSON "
                 f"Schema:\n{json.dumps(schema)}"
             )
-        response = self._create(
-            client,
+        request = dict(
             model=model,
             max_completion_tokens=max_tokens,
             messages=[
@@ -100,6 +148,7 @@ class OpenAICompatProvider:
             ],
             response_format=response_format,
         )
+        response = self._stream(client, on_text, **request) if on_text else self._create(client, **request)
         usage = response.usage
         tokens = (usage.prompt_tokens or 0, usage.completion_tokens or 0) if usage else (0, 0)
         return parse_billed(self._parsed_json, response, *tokens), *tokens

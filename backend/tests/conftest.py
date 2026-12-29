@@ -2,6 +2,7 @@
 the real database or saved API keys, or reach the network, even by mistake."""
 
 import ipaddress
+import json
 import socket
 
 import pytest
@@ -148,7 +149,7 @@ def client(monkeypatch):
 def fake_llm(monkeypatch):
     """Replace the provider call. `respond(system, user, schema)` returns the
     parsed JSON the model would have produced. Every call is recorded in
-    `fake.calls`."""
+    `fake.calls`. A streamed call is given that JSON's text in `fake.pieces` pieces first."""
 
     class Fake:
         def __init__(self):
@@ -156,12 +157,17 @@ def fake_llm(monkeypatch):
             self.respond = lambda system, user, schema: {}
             self.input_tokens = 100
             self.output_tokens = 50
+            self.pieces = 10
 
     fake = Fake()
 
-    def complete(ai_api, model, system, user, schema, max_tokens):
+    def complete(ai_api, model, system, user, schema, max_tokens, on_text=None):
         fake.calls.append({"ai_api": ai_api, "model": model, "system": system, "user": user, "schema": schema})
         parsed = fake.respond(system, user, schema)
+        if on_text:
+            text = json.dumps(parsed)
+            for n in range(1, fake.pieces + 1):
+                on_text(text[: len(text) * n // fake.pieces])
         return parsed, llm.Usage(fake.input_tokens, fake.output_tokens, model=model, provider=ai_api)
 
     monkeypatch.setattr(llm, "_complete_json", complete)

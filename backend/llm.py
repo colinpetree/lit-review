@@ -11,6 +11,8 @@ lib/models.js. Callers in app.py pass `ai_api` and `model` explicitly.
 import importlib
 import re
 
+import jiter
+
 from providers import LLMError
 
 # provider id -> module exposing complete_json(). The ids are also the
@@ -144,17 +146,36 @@ def _whole_number(value):
     return None
 
 
-def _complete_json(ai_api, model, system, user, schema, max_tokens):
+def _complete_json(ai_api, model, system, user, schema, max_tokens, on_text=None):
     """One provider call: (parsed_json, Usage). An LLMError for a reply that was billed but
-    could not be used carries its Usage."""
+    could not be used carries its Usage. With `on_text` the reply is streamed (see providers). A
+    stream that breaks off may not say what it cost, or only what it had cost some way back, so
+    what is missing is worked out from its text."""
+    received = ""
+
+    def note_text(text):
+        nonlocal received
+        received = text
+        on_text(text)
+
+    def estimated_tokens():
+        per_token = MODELS[ai_api][model].get("chars_per_token", CHARS_PER_TOKEN)
+        return round((len(system) + len(user)) / per_token) + CALL_OVERHEAD_TOKENS, round(len(received) / per_token)
+
     try:
         parsed, input_tokens, output_tokens = _provider_module(ai_api).complete_json(
-            model, system, user, schema, max_tokens
+            model, system, user, schema, max_tokens, **({"on_text": note_text} if on_text else {})
         )
     except LLMError as exc:
-        if exc.tokens and any(exc.tokens):
-            exc.usage = Usage(*exc.tokens, model=model, provider=ai_api)
+        tokens = exc.tokens or (0, 0)
+        if received and (exc.retryable or not any(tokens)):
+            estimate = estimated_tokens()
+            tokens = (tokens[0] or estimate[0], max(tokens[1], estimate[1]))
+        if any(tokens):
+            exc.usage = Usage(*tokens, model=model, provider=ai_api)
         raise
+    if received and not (input_tokens or output_tokens):
+        input_tokens, output_tokens = estimated_tokens()
     return parsed, Usage(input_tokens, output_tokens, model=model, provider=ai_api)
 
 
@@ -346,13 +367,22 @@ def _examples_block(examples):
     )
 
 
-def score_batch(grading_prompt, candidates, ai_api, model, examples=None, want_title=False):
+def score_batch(grading_prompt, candidates, ai_api, model, examples=None, want_title=False, on_live=None, on_interrupted=None):
     """Score a batch of candidate papers (each needs at least id/title/abstract)
     against the user's grading prompt. Returns
     ({id: {"score": 0-100 or None, "rationale": str}}, Usage, title), with one
     entry for every candidate id. The model's `comparison` text is the
     rationale. `title` is a 2-4 word title for the grading prompt when
     want_title is set and the model returned a usable one, else None.
+
+    With `on_live` the replies are streamed, and on_live(grades, writing) is called as they arrive:
+    `grades` is every grade so far, in the same form as the result, and `writing` the paper being
+    judged now, {"id", "text"} (its reasoning so far), or None. Each call replaces the one before:
+    a reply that has to be thrown away takes its grades with it, so nothing in them is final
+    until this returns.
+
+    `on_interrupted(error)` is called when a failure ended the batch early and only the grades
+    from before it are returned, so the caller can wait before asking about the rest.
 
     `examples` ({title, abstract, score, rationale} dicts) are calibration
     only and never scored themselves.
@@ -369,15 +399,17 @@ def score_batch(grading_prompt, candidates, ai_api, model, examples=None, want_t
     usage = Usage(model=model, provider=ai_api)
     scores, titles = {}, []
     try:
-        _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage)
+        _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage, on_live)
         missing = [c for c in candidates if str(c["id"]) not in scores]
         if missing:
-            _grade(grading_prompt, missing, ai_api, model, examples, False, scores, titles, usage)
+            _grade(grading_prompt, missing, ai_api, model, examples, False, scores, titles, usage, on_live)
     except LLMError as exc:
         if _any_graded(scores):
             # These grades are already paid for, so keep them rather than throw them away (and
             # pay for them again on a retry). The other papers are left out, not given "no
             # judgment": they stay ungraded, and a later batch asks about them again.
+            if on_interrupted:
+                on_interrupted(exc)
             return scores, usage, next(iter(titles), None)
         if usage.input_tokens or usage.output_tokens:
             exc.usage = usage
@@ -394,7 +426,7 @@ def _any_graded(scores):
     return any(s["score"] is not None for s in scores.values())
 
 
-def _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage):
+def _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scores, titles, usage, on_live=None):
     """Ask about `candidates`, adding what comes back to `scores`, a title (if wanted) to
     `titles` and every call's tokens to `usage` as it goes, so all are right even when a later
     call raises.
@@ -404,23 +436,35 @@ def _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scor
     to a paper that fails alone, which gets score None. The halves wait behind the other groups, so
     the good papers are graded before a bad one is narrowed down. It raises if every paper of a
     batch of ALL_DECLINED_MIN or more is declined, or after too many cut-off answers (MAX_CUT_OFFS)
-    with papers still waiting."""
+    with papers still waiting. When the reply was streamed, the papers it finished before being cut
+    off or losing its connection keep their grades, and only the others are asked about again."""
     declined = cut_offs = 0
     groups = [candidates]
     while groups:
         group = groups.pop(0)
+        reader = None
+        if on_live:
+            reader = _ReplyReader(group, lambda graded, writing: on_live({**scores, **graded}, writing))
         try:
             graded, call_usage, call_title = _score_call(
-                grading_prompt, group, ai_api, model, examples, want_title and not titles
+                grading_prompt, group, ai_api, model, examples, want_title and not titles, reader
             )
         except LLMError as exc:
             if exc.usage is not None:
                 usage.add(exc.usage)
+            rest = group
+            if reader:
+                if exc.retryable or exc.cut_off:
+                    scores.update(reader.graded)
+                    if want_title and not titles and reader.title:
+                        titles.append(reader.title)
+                    rest = [c for c in group if str(c["id"]) not in reader.graded]
+                on_live(dict(scores), None)
             if not (exc.declined or exc.cut_off):
                 raise
             if len(group) > 1:
-                middle = len(group) // 2
-                groups += [group[:middle], group[middle:]]
+                middle = len(rest) // 2
+                groups += [half for half in (rest[:middle], rest[middle:]) if half]
             else:
                 declined += exc.declined
                 rationale = DECLINED_RATIONALE if exc.declined else CUT_OFF_RATIONALE
@@ -434,6 +478,8 @@ def _grade(grading_prompt, candidates, ai_api, model, examples, want_title, scor
         scores.update(graded)
         if call_title:
             titles.append(call_title)
+        if on_live:
+            on_live(dict(scores), None)
     if declined == len(candidates) >= ALL_DECLINED_MIN:
         raise LLMError(
             "The AI declined to grade any of these papers. Its safety filters may object to the "
@@ -495,10 +541,68 @@ def estimate_scoring_cost(
     }
 
 
-def _score_call(grading_prompt, candidates, ai_api, model, examples=None, want_title=False):
-    """One LLM call. Only ids that belong to `candidates` are returned, so a
-    made-up or non-numeric id from the model is dropped here."""
-    has_abstract = {str(c["id"]): bool(_usable_abstract(c)) for c in candidates}
+def _has_abstract(candidates):
+    return {str(c["id"]): bool(_usable_abstract(c)) for c in candidates}
+
+
+def _graded_rows(rows, has_abstract):
+    """{id: {"score", "rationale"}} from the rows a model returned. Only ids in `has_abstract` (the
+    papers it was sent) are kept, so a made-up or non-numeric id is dropped here. A malformed row
+    is skipped, and the paper is retried by score_batch, instead of crashing the chunk."""
+    graded = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        score = _whole_number(row.get("score"))
+        paper_id = str(row.get("id", "")).strip()
+        if score is None or paper_id not in has_abstract or not row.get("comparison"):
+            continue
+        graded[paper_id] = {
+            "score": _enforce_bracket(score, row.get("bracket"), has_abstract[paper_id]),
+            "rationale": row["comparison"],
+        }
+    return graded
+
+
+class _ReplyReader:
+    """Reads the grades out of a reply that is still arriving. Called with all the text so far, it
+    calls on_progress(graded, writing) whenever that says something new."""
+
+    def __init__(self, candidates, on_progress):
+        self._has_abstract = _has_abstract(candidates)
+        self._on_progress = on_progress
+        self._last = None
+        self.graded, self.title = {}, None
+
+    def __call__(self, text):
+        try:
+            parsed = jiter.from_json(text.encode(), partial_mode="trailing-strings")
+        except ValueError:
+            return  # nothing readable yet
+        rows = parsed.get("scores") if isinstance(parsed, dict) else None
+        if not isinstance(rows, list):
+            return
+        self.title = _clean_title(parsed.get("title"))  # it comes before the scores, so it is whole
+        # The last row may stop anywhere, and an 85 that is still arriving reads as 8: a row
+        # counts once the next one has started. The last of all counts when the reply is over.
+        self.graded = _graded_rows(rows[:-1], self._has_abstract)
+        writing = self._writing(rows[-1]) if rows else None
+        if (self.graded, writing) != self._last:
+            self._last = (self.graded, writing)
+            self._on_progress(self.graded, writing)
+
+    def _writing(self, row):
+        # An id is whole once something follows it (a 12 still arriving reads as 1).
+        if not isinstance(row, dict) or "id" not in row or next(reversed(row)) == "id":
+            return None
+        paper_id, text = str(row["id"]).strip(), row.get("comparison")
+        if paper_id not in self._has_abstract or not isinstance(text, str):
+            return None
+        return {"id": paper_id, "text": text}
+
+
+def _score_call(grading_prompt, candidates, ai_api, model, examples=None, want_title=False, reader=None):
+    """One LLM call: (scores, usage, title). With a `reader` (_ReplyReader) the reply is streamed to it."""
     papers_block = "\n\n".join(
         f'<paper id="{c["id"]}">\n'
         f"<title>{_fence(c.get('title') or '(no title)')}</title>\n"
@@ -553,6 +657,7 @@ def _score_call(grading_prompt, candidates, ai_api, model, examples=None, want_t
             "additionalProperties": False,
         },
         max_tokens=MODELS[ai_api][model]["max_output_tokens"],
+        **({"on_text": reader} if reader else {}),
     )
     title = None
     if want_title:
@@ -560,18 +665,4 @@ def _score_call(grading_prompt, candidates, ai_api, model, examples=None, want_t
     rows = parsed.get("scores") if isinstance(parsed, dict) else None
     if not isinstance(rows, list):
         raise LLMError("The AI returned grades in an unexpected format.", usage=usage)
-    scores = {}
-    for row in rows:
-        # A malformed row is skipped and the paper is retried by score_batch
-        # instead of crashing the chunk.
-        if not isinstance(row, dict):
-            continue
-        score = _whole_number(row.get("score"))
-        paper_id = str(row.get("id", "")).strip()
-        if score is None or paper_id not in has_abstract or not row.get("comparison"):
-            continue
-        scores[paper_id] = {
-            "score": _enforce_bracket(score, row.get("bracket"), has_abstract[paper_id]),
-            "rationale": row["comparison"],
-        }
-    return scores, usage, title
+    return _graded_rows(rows, _has_abstract(candidates)), usage, title

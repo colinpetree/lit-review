@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 import requests
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
-from werkzeug.serving import ThreadedWSGIServer
+from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 from werkzeug.utils import safe_join
 
 import abstracts
@@ -36,6 +36,7 @@ import db
 import desktop_window
 import export
 import jobs
+import live_grades
 import llm
 import logfile
 import mac_app
@@ -1621,6 +1622,14 @@ def get_analysis_run(run_id):
     return jsonify(_run_to_dict(run_row))
 
 
+@app.get("/api/analysis-runs/<int:run_id>/live")
+def get_live_grades(run_id):
+    """The grades being written right now, before their batch is saved (see live_grades.py). The page
+    asks several times a second while a run is graded, so this reads nothing from the database; a
+    run that is not being graded, or does not exist, is simply not active."""
+    return jsonify(live_grades.snapshot(run_id))
+
+
 MAX_EXPORT_IDS = 50_000
 
 
@@ -1670,7 +1679,8 @@ def process_analysis_run(run_id):
     with _exclusive("run", run_id) as acquired:
         if not acquired:
             return jsonify({"error": "This run is already being graded. Wait for it to finish."}), 409
-        return _process_run_chunk(run_id)
+        with live_grades.tracking(run_id):
+            return _process_run_chunk(run_id)
 
 
 def _limit_message(run_row):
@@ -1699,12 +1709,15 @@ def _process_run_chunk(run_id):
     return jsonify({**_run_to_dict(run_row), "processed": processed})
 
 
-def _score_next_chunk(run_id):
+def _score_next_chunk(run_id, raise_interrupted=False):
     """Grade one chunk of the run's ungraded papers (the caller holds the run's lock, so the
     unscored set can't be taken by a second request or job meanwhile). Returns (outcome, run row,
     papers scored): outcome is "missing" (no such run), "nothing_left" (the run is finished),
     "limit" (its spending limit stops it, nothing written) or "scored". Raises llm.LLMError when
-    the AI call fails; nothing is written for that chunk then."""
+    the AI call fails; nothing is written for that chunk then. A reply that broke off partway has
+    its finished grades saved; with `raise_interrupted` the failure is then raised as well, if it
+    may pass, so that the caller waits (and in the end gives up) as for any other: asking again at
+    once would send, and bill, nearly the whole batch each time."""
     run_row = db.get_analysis_run(run_id)
     if not run_row:
         return "missing", None, 0
@@ -1733,6 +1746,7 @@ def _score_next_chunk(run_id):
     prompt = db.get_prompt(run_row["prompt_id"], include_deleted=True) if run_row["prompt_id"] else None
     want_title = bool(prompt and prompt["title_pending"])
 
+    interruptions = []
     try:
         scores, usage, title = llm.score_batch(
             run_row["grading_prompt"],
@@ -1741,8 +1755,11 @@ def _score_next_chunk(run_id):
             run_row["ai_model"],
             examples=run_row["examples_snapshot"],
             want_title=want_title,
+            on_live=lambda grades, writing: live_grades.update(run_id, grades, writing),
+            on_interrupted=interruptions.append,
         )
     except llm.LLMError as exc:
+        live_grades.discard(run_id)
         if exc.usage is not None:
             # The model answered (and was billed) but the answer was unusable: keep the cost.
             db.record_llm_call("scoring", run_row["ai_api"], exc.usage.model, exc.usage, run_id=run_id)
@@ -1750,8 +1767,11 @@ def _score_next_chunk(run_id):
 
     scores_by_paper_id = {int(paper_id): scored for paper_id, scored in scores.items()}
     db.record_analysis_chunk(run_id, scores_by_paper_id, usage)
+    live_grades.saved(run_id)
     if want_title:
         db.set_generated_prompt_title(prompt["id"], title)
+    if raise_interrupted and interruptions and interruptions[0].retryable:
+        raise interruptions[0]
 
     if not db.count_unscored_papers(run_id):
         db.mark_run_completed(run_id)
@@ -1988,6 +2008,15 @@ class PortTaken(Exception):
     """The port is already in use (so the next one can be tried)."""
 
 
+class QuietRequestHandler(WSGIRequestHandler):
+    """Werkzeug's, without a console line for each time the page asks for live grades (several a
+    second, which would bury everything else). One that fails is still shown."""
+
+    def log_request(self, code="-", size="-"):
+        if str(code) != "200" or not self.path.endswith("/live"):
+            super().log_request(code, size)
+
+
 class SingleOwnerServer(ThreadedWSGIServer):
     """Werkzeug's threaded server, refusing a port that is already in use.
 
@@ -2044,7 +2073,7 @@ def start_server(start=None, count=PORT_FALLBACK_COUNT):
         if check_port(port) is not None:
             continue
         try:
-            return SingleOwnerServer("127.0.0.1", port, app)
+            return SingleOwnerServer("127.0.0.1", port, app, QuietRequestHandler)
         except PortTaken:
             continue
     return None
@@ -2235,22 +2264,35 @@ def _job_run_score(ctx):
         if db.get_analysis_run(run_id) is None:
             raise jobs.JobStopped("This evaluation was deleted.")
         total = len(db.get_run_candidate_papers(run_id))
-        while True:
-            try:
-                outcome, run_row, processed = _retry_unit(ctx, lambda: _score_next_chunk(run_id))
-            except llm.LLMError as exc:
-                raise jobs.JobFailed(str(exc)) from exc
-            if outcome == "missing":
-                raise jobs.JobStopped("This evaluation was deleted.")
-            if outcome == "limit":
-                raise jobs.JobFailed(_limit_message(run_row))
+
+        def report_progress():
             remaining = db.count_unscored_papers(run_id)
             ctx.set_progress(done=max(total - remaining, 0), total=total, remaining=remaining)
-            if outcome == "nothing_left" or remaining == 0:
-                return
-            if processed == 0:
-                # Never loop on a model that keeps returning nothing: each call is billed.
-                raise jobs.JobFailed("The AI did not grade any of the papers it was sent. Try again later.")
+            return remaining
+
+        def next_chunk():
+            try:
+                return _score_next_chunk(run_id, raise_interrupted=True)
+            except llm.LLMError:
+                report_progress()  # a reply that broke off may still have graded some
+                raise
+
+        with live_grades.tracking(run_id):
+            while True:
+                try:
+                    outcome, run_row, processed = _retry_unit(ctx, next_chunk)
+                except llm.LLMError as exc:
+                    raise jobs.JobFailed(str(exc)) from exc
+                if outcome == "missing":
+                    raise jobs.JobStopped("This evaluation was deleted.")
+                if outcome == "limit":
+                    raise jobs.JobFailed(_limit_message(run_row))
+                remaining = report_progress()
+                if outcome == "nothing_left" or remaining == 0:
+                    return
+                if processed == 0:
+                    # Never loop on a model that keeps returning nothing: each call is billed.
+                    raise jobs.JobFailed("The AI did not grade any of the papers it was sent. Try again later.")
 
 
 def _job_find_abstracts(ctx):

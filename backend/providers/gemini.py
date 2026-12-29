@@ -1,6 +1,8 @@
 """Gemini via the `google-genai` SDK."""
 
 import json
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import httpx2
 from google import genai
@@ -8,7 +10,7 @@ from google.genai import errors, types
 
 import credentials
 
-from . import LLMError, limit_error, parse_billed
+from . import LLMError, dropped, limit_error, parse_billed, tokens_so_far
 
 _BLOCKED_FINISH_REASONS = {
     types.FinishReason.SAFETY,
@@ -29,9 +31,10 @@ def _client():
     return genai.Client(api_key=key)
 
 
-def _generate(client, **kwargs):
+@contextmanager
+def _errors_as_llm_errors():
     try:
-        return client.models.generate_content(**kwargs)
+        yield
     except errors.APIError as exc:
         message = exc.message or ""
         # Gemini reports a malformed key as a 400 INVALID_ARGUMENT, not a 401.
@@ -49,6 +52,45 @@ def _generate(client, **kwargs):
         # google-genai sends through httpx2 (a fork of httpx under its own name since 3.x; its
         # errors are not httpx's) and passes its connection errors through unwrapped.
         raise LLMError("Failed to reach Gemini. Check your network connection.", retryable=True) from exc
+
+
+def _generate(client, **kwargs):
+    with _errors_as_llm_errors():
+        return client.models.generate_content(**kwargs)
+
+
+def _tokens(usage):
+    if usage is None:
+        return 0, 0
+    # Thinking tokens are billed as output but reported separately.
+    output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+    return usage.prompt_token_count or 0, output_tokens
+
+
+def _stream(client, on_text, **kwargs):
+    """The finished reply, in the parts of _generate's shape that complete_json reads, with on_text
+    told of the text as it arrives."""
+    text, finish_reason, usage, blocked = "", None, None, False
+    with tokens_so_far(lambda: _tokens(usage)):
+        # The request itself is only sent when the loop asks for the first chunk.
+        with _errors_as_llm_errors():
+            try:
+                for chunk in client.models.generate_content_stream(**kwargs):
+                    usage = chunk.usage_metadata or usage  # totals so far, not this chunk's own
+                    if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
+                        blocked = True
+                    if not chunk.candidates:
+                        continue
+                    finish_reason = chunk.candidates[0].finish_reason or finish_reason
+                    if chunk.text:
+                        text += chunk.text
+                        on_text(text)
+            except errors.UnknownApiResponseError as exc:
+                raise dropped("Gemini") from exc  # a chunk that stops halfway is not readable JSON
+        if finish_reason is None and not blocked:
+            raise dropped("Gemini")
+    candidates = [] if blocked else [SimpleNamespace(finish_reason=finish_reason)]
+    return SimpleNamespace(candidates=candidates, text=text, usage_metadata=usage)
 
 
 def _parsed_json(response):
@@ -72,10 +114,9 @@ def _parsed_json(response):
         raise LLMError(f"Gemini returned unparseable JSON: {exc}") from exc
 
 
-def complete_json(model, system, user, schema, max_tokens):
+def complete_json(model, system, user, schema, max_tokens, on_text=None):
     client = _client()
-    response = _generate(
-        client,
+    request = dict(
         model=model,
         contents=user,
         config=types.GenerateContentConfig(
@@ -85,10 +126,6 @@ def complete_json(model, system, user, schema, max_tokens):
             response_json_schema=schema,
         ),
     )
-    usage = response.usage_metadata
-    tokens = (0, 0)
-    if usage is not None:
-        # Thinking tokens are billed as output but reported separately.
-        output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
-        tokens = (usage.prompt_token_count or 0, output_tokens)
+    response = _stream(client, on_text, **request) if on_text else _generate(client, **request)
+    tokens = _tokens(response.usage_metadata)
     return parse_billed(_parsed_json, response, *tokens), *tokens

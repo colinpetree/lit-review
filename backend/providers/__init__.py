@@ -1,7 +1,12 @@
 """One module per AI provider SDK. Each exposes the same function:
 
-    complete_json(model, system, user, schema, max_tokens)
+    complete_json(model, system, user, schema, max_tokens, on_text=None)
         -> (parsed_dict, input_tokens, output_tokens)
+
+With `on_text`, the reply is streamed and on_text(all the text so far) is called as it arrives.
+The result is the same either way: how a reply ended is only known at its end, so what on_text
+saw is provisional until complete_json returns. A stream that stops without saying how it ended
+is a dropped connection (`dropped`).
 
 and raises LLMError (with a message fit to show the user) for every way a call
 can fail: missing or rejected key, rate limit, connection failure, refusal,
@@ -11,6 +16,7 @@ llm.py and are shared by every provider.
 
 import logging
 import re
+from contextlib import contextmanager
 
 from source_http import redact
 
@@ -40,6 +46,22 @@ class LLMError(Exception):
         self.declined = declined
         self.cut_off = cut_off
         self.tokens = None
+
+
+@contextmanager
+def tokens_so_far(read):
+    """Note on an LLMError raised in the block what the reply had cost by then: read() gives the
+    (input, output) tokens the provider has reported, hidden thinking included where it says so."""
+    try:
+        yield
+    except LLMError as exc:
+        exc.tokens = read()
+        raise
+
+
+def dropped(label):
+    """The LLMError for a streamed reply that stopped before it was finished."""
+    return LLMError(f"The connection to {label} was lost before it finished answering.", retryable=True)
 
 
 def error_reason(exc):

@@ -6,13 +6,14 @@ throwaway data folders, a spare port and no browser.
   - Every network connection that is not to this computer is refused, as in tests/conftest.py,
     so a fake that was missed fails loudly instead of reaching a real service or spending money.
   - The AI: query expansion answers two queries and a title; grading scores every paper it is
-    sent (SCORE_SECONDS a batch). Until the browser has stopped a run once, every batch after the
+    sent, writing its reply over SCORE_SECONDS a batch, as a streamed one arrives. Until the browser has stopped a run once, every batch after the
     first waits for that stop, so "stop halfway" never depends on how fast the machine is.
   - OpenAlex (the default source) returns PAPERS papers; the abstract lookup finds nothing.
   - Everything else (job threads, database, routes, the page) is the real app.
 """
 
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -24,9 +25,15 @@ BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
 PAPERS = 50  # three grading batches of 20
-SCORE_SECONDS = float(os.environ.get("LIT_REVIEW_E2E_SCORE_SECONDS", "1"))
+SCORE_SECONDS = float(os.environ.get("LIT_REVIEW_E2E_SCORE_SECONDS", "4"))
 HOLD_SECONDS = 180  # how long a held batch waits for the Stop before carrying on regardless
 ABSTRACT = "This study measures the effect of coral growth on reef output under field conditions over two seasons. "
+PIECES = 200  # how many pieces a grading reply arrives in
+LOOKS = 10  # how many times the page looks at the first batch while it is held
+COMPARISON = (
+    "The paper measures coral regrowth in the field after a bleaching event, which is what the prompt asks for. "
+    "It follows two seasons only, so its evidence on long-term recovery is limited."
+)
 
 
 def _is_local(host):
@@ -68,6 +75,7 @@ def block_network():
 
 def install_fakes():
     import abstracts
+    import live_grades
     import llm
     import openalex
 
@@ -86,19 +94,41 @@ def install_fakes():
                 return
             time.sleep(0.2)
 
-    def complete(ai_api, model, system, user, schema, max_tokens):
+    looks = {"count": 0}
+    real_snapshot = live_grades.snapshot
+
+    def snapshot(run_id):
+        looks["count"] += 1
+        return real_snapshot(run_id)
+
+    live_grades.snapshot = snapshot
+
+    def hold_until_watched():
+        """Stop the first batch halfway until the page has looked at it for a few seconds, so its
+        unsaved grades are on the screen however slow the machine is."""
+        start, deadline = looks["count"], time.monotonic() + HOLD_SECONDS
+        while looks["count"] < start + LOOKS and time.monotonic() < deadline:
+            time.sleep(0.1)
+
+    def complete(ai_api, model, system, user, schema, max_tokens, on_text=None):
         properties = (schema or {}).get("properties", {})
         if "queries" in properties:
             parsed = {"queries": ["coral reef growth rates", "reef fish recruitment"], "title": "Coral reef growth"}
         else:
             if batches["scored"] >= 1:
                 hold_until_stopped()
-            time.sleep(SCORE_SECONDS)
-            batches["scored"] += 1
             ids = re.findall(r'<paper id="(\d+)">', user)
-            parsed = {"scores": [{"id": i, "comparison": "Compared.", "bracket": "strong", "score": 60 + int(i) % 40} for i in ids]}
+            parsed = {"scores": [{"id": i, "comparison": COMPARISON, "bracket": "strong", "score": 60 + int(i) % 40} for i in ids]}
             if "title" in properties:
-                parsed["title"] = "Coral growth criteria"
+                parsed = {"title": "Coral growth criteria", **parsed}  # first, as the real models write it
+            text = json.dumps(parsed)
+            for n in range(1, PIECES + 1):
+                time.sleep(SCORE_SECONDS / PIECES)
+                if on_text:
+                    on_text(text[: len(text) * n // PIECES])
+                if n == PIECES // 2 and batches["scored"] == 0:
+                    hold_until_watched()
+            batches["scored"] += 1
         return parsed, llm.Usage(1000, 200, model=model, provider=ai_api)
 
     llm._complete_json = complete

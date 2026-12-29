@@ -20,6 +20,7 @@ KNOWN_ROUTES = sorted([
     ("GET", "/api/about"),
     ("GET", "/api/analysis-runs"),
     ("GET", "/api/analysis-runs/<int:run_id>"),
+    ("GET", "/api/analysis-runs/<int:run_id>/live"),
     ("GET", "/api/data/backup"),
     ("GET", "/api/datasets"),
     ("GET", "/api/datasets/<int:dataset_id>"),

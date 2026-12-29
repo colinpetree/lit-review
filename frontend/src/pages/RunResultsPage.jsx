@@ -16,12 +16,13 @@ import {
 import { deleteJson, fetchJson, patchJson, postJson } from '../lib/api'
 import { exportMenuItems } from '../lib/exportFile'
 import { formatUsd } from '../lib/spendSetting'
-import { mergeRunResults } from '../lib/runResults'
+import { isGraded, mergeRunResults, overlayLiveGrades } from '../lib/runResults'
+import { useLiveGrades } from '../lib/useLiveGrades'
 import { useJobs } from '../components/JobsProvider'
 import { useSettingsModal } from '../components/SettingsModalProvider'
-import { isActiveJob, isWorking, jobsFor, progressSignature, statusSignature } from '../lib/jobs'
+import { isActiveJob, isWorking, jobsFor, statusSignature } from '../lib/jobs'
 import { datasetLabels, formatDateTime, RUN_COST_NOTE } from '../lib/format'
-import { StageIndicator } from '../components/Spinner'
+import LiveGradingPanel from '../components/LiveGradingPanel'
 import ModelBadge from '../components/ModelBadge'
 import RunMenu from '../components/RunMenu'
 
@@ -36,7 +37,6 @@ export default function RunResultsPage() {
   // Only this evaluation's own jobs make the page load it again: another job moving along (some other
   // evaluation, a lookup on a dataset) says nothing about what this page shows.
   const myJobs = useMemo(() => jobsFor(jobs, 'run_id', Number(id)), [jobs, id])
-  const progressKey = useMemo(() => progressSignature(myJobs), [myJobs])
   const statusKey = useMemo(() => statusSignature(myJobs), [myJobs])
   const [filter, setFilter] = useState(EMPTY_PAPER_FILTER)
   const [sort, setSort] = useState(DEFAULT_RUN_SORT)
@@ -47,6 +47,10 @@ export default function RunResultsPage() {
   const idRef = useRef(id)
   const loadedRef = useRef(false)
   const lastLoadRef = useRef(0)
+  // Loads can overlap. They are numbered as they start, so an older answer that arrives late never
+  // replaces a newer one.
+  const loadNumberRef = useRef(0)
+  const shownLoadRef = useRef(0)
   // The user's latest Read/relevance choice per paper id. The run is loaded again as it is graded, and a
   // copy can be built before a save lands and would show the old value, so every reload is re-overlaid
   // with these.
@@ -86,17 +90,22 @@ export default function RunResultsPage() {
     }
   }, [id])
 
-  // The run is graded in the background, so the page follows it: when a batch is graded, or the job starts,
-  // stops or ends, the run is loaded again (at most every 3 seconds). A reload that fails changes nothing:
-  // what is showing stays, and the next change tries again.
+  // The run is graded in the background, so the page follows it: when a batch is saved (useLiveGrades), or the
+  // job starts, stops or ends (at most every 3 seconds), the run is loaded again. A reload that fails changes
+  // nothing: what is showing stays, and the next change tries again. Answers whether it worked.
   const reload = useCallback(async () => {
     const forId = idRef.current
+    const number = ++loadNumberRef.current
     lastLoadRef.current = Date.now()
     try {
       const latest = await fetchJson(`/api/analysis-runs/${forId}`)
-      if (idRef.current === forId) setRun(withEdits(mergeRunResults(latest)))
+      if (idRef.current === forId && number > shownLoadRef.current) {
+        shownLoadRef.current = number
+        setRun(withEdits(mergeRunResults(latest)))
+      }
+      return true
     } catch {
-      // keep what is showing
+      return false // keep what is showing
     }
   }, [withEdits])
   useEffect(() => {
@@ -104,7 +113,45 @@ export default function RunResultsPage() {
     const wait = Math.max(0, 3000 - (Date.now() - lastLoadRef.current))
     const timer = setTimeout(reload, wait)
     return () => clearTimeout(timer)
-  }, [progressKey, statusKey, reload])
+  }, [statusKey, reload])
+
+  // Grading is going on (or waiting its turn) in the background. The live job list is newer than the
+  // run's own copy of its state, which is refreshed a moment after a job starts or ends.
+  // slice(-1)[0], not at(-1): Safari before 15.4 (the Mac app on older macOS) has no Array.at.
+  const liveJob = myJobs.filter((j) => j.kind === 'run_score' && isActiveJob(j)).slice(-1)[0]
+  const job = liveJob ?? (run && isWorking(run) ? run.job : null)
+  const working = Boolean(run && job)
+  const live = useLiveGrades({ runId: Number(id), working, reload, onEnd: refreshJobs })
+
+  // New grades drop into their sorted place in the list while the live panel is in view. Once the user has
+  // scrolled past it they are reading, so the list keeps still until a batch is saved.
+  const [panelNode, setPanelNode] = useState(null)
+  const [panelInView, setPanelInView] = useState(true)
+  useEffect(() => {
+    if (!panelNode || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver((entries) => setPanelInView(entries[entries.length - 1].isIntersecting))
+    observer.observe(panelNode)
+    return () => {
+      observer.disconnect()
+      setPanelInView(true)
+    }
+  }, [panelNode])
+  const [listed, setListed] = useState({ grades: [], fresh: new Set() })
+  useEffect(() => {
+    if (!panelInView && live.grades.length) return
+    setListed((prev) => {
+      if (!live.grades.length && !prev.grades.length) return prev
+      const before = new Set(prev.grades.map((g) => g.id))
+      const added = live.grades.filter((g) => !before.has(g.id)).map((g) => g.id)
+      return { grades: live.grades, fresh: added.length ? new Set(added) : prev.fresh }
+    })
+  }, [panelInView, live.grades])
+  // The tint is over by now. Left on, it would play again on a card drawn anew (by a filter, say).
+  useEffect(() => {
+    if (!listed.fresh.size) return undefined
+    const timer = setTimeout(() => setListed((prev) => ({ ...prev, fresh: new Set() })), 1700)
+    return () => clearTimeout(timer)
+  }, [listed.fresh])
 
   // Queue the grading of whatever is still ungraded (the work itself happens in the background). If the
   // run's spending limit stopped it, the server first raises the limit by the amount it started with:
@@ -122,7 +169,8 @@ export default function RunResultsPage() {
   // Filtered, sorted and exportable lists are worked out once per change, not on every draw: a run can
   // hold hundreds of papers, and the page is drawn again whenever its job moves along.
   // Sorted first, then filtered (filtering keeps the order), so Export all follows the sort too.
-  const results = run?.results
+  const loaded = run?.results
+  const results = useMemo(() => loaded && overlayLiveGrades(loaded, listed.grades), [loaded, listed.grades])
   const runId = run?.id
   const sortedResults = useMemo(() => (results ? sortPapers(results, sort) : []), [results, sort])
   const visibleResults = useMemo(() => filterPapers(sortedResults, filter), [sortedResults, filter])
@@ -207,16 +255,13 @@ export default function RunResultsPage() {
     }
   }
 
-  // Grading is going on (or waiting its turn) in the background. The live job list is newer than the
-  // run's own copy of its state, which is refreshed a moment after a job starts or ends.
-  // slice(-1)[0], not at(-1): Safari before 15.4 (the Mac app on older macOS) has no Array.at.
-  const liveJob = jobs.filter((j) => j.run_id === run.id && j.kind === 'run_score' && isActiveJob(j)).slice(-1)[0]
-  const job = liveJob ?? (isWorking(run) ? run.job : null)
-  const working = Boolean(job)
-  const done = job?.progress?.done ?? Math.max(run.results.length - run.remaining, 0)
-  const left = job?.progress?.remaining ?? run.remaining
+  // Counted with the grades that are not saved yet, whether or not the list shows them.
+  const done = working ? overlayLiveGrades(run.results, live.grades).filter(isGraded).length : 0
+  const left = run.results.length - done
+  // The job list can still say queued for a moment after the first grades are being written.
+  const waiting = job?.status === 'queued' && !live.active
   const workingLabel =
-    job?.status === 'queued'
+    waiting
       ? 'Waiting for other work to finish…'
       : job?.stop_requested
         ? 'Stopping after this batch…'
@@ -252,9 +297,9 @@ export default function RunResultsPage() {
           </div>
         </div>
 
-        {run.prompt ? (
-          <div className="flex flex-col gap-1.5">
-            <p className="text-sm font-medium text-gray-500">Prompt</p>
+        <div className="flex flex-col gap-1.5">
+          <p className="text-sm font-medium text-gray-500">Grading prompt</p>
+          {run.prompt ? (
             <p className="text-sm text-gray-800">
               {run.prompt.deleted ? (
                 run.prompt.name
@@ -267,11 +312,7 @@ export default function RunResultsPage() {
                 </Link>
               )}
             </p>
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-1.5">
-          <p className="text-sm font-medium text-gray-500">Criteria</p>
+          ) : null}
           <p className="whitespace-pre-line text-sm text-gray-800">{run.grading_prompt}</p>
         </div>
 
@@ -334,19 +375,14 @@ export default function RunResultsPage() {
 
         {run.max_usd != null ? (
           <div className="flex flex-col gap-1.5">
-            <p className="text-sm font-medium text-gray-500">Spending limit</p>
+            <p className="text-sm font-medium text-gray-500">AI model usage</p>
             <p className="text-sm text-gray-800">
               {formatUsd(run.scoring_cost)} used of {formatUsd(run.max_usd)} allowed
             </p>
           </div>
         ) : null}
 
-        {working ? (
-          <div className="flex flex-col gap-1">
-            <StageIndicator label={workingLabel} />
-            {job?.progress?.note ? <p className="text-xs text-gray-400 [overflow-wrap:anywhere]">{job.progress.note}</p> : null}
-          </div>
-        ) : run.remaining > 0 ? (
+        {!working && run.remaining > 0 ? (
           <div className="flex flex-col items-start gap-2">
             {run.limit_reached ? (
               <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
@@ -383,6 +419,18 @@ export default function RunResultsPage() {
         ) : null}
       </Card>
 
+      {working ? (
+        <div ref={setPanelNode}>
+          <LiveGradingPanel
+            label={workingLabel}
+            note={job?.progress?.note}
+            live={live}
+            papers={run.results}
+            waiting={waiting}
+          />
+        </div>
+      ) : null}
+
       <PaperFilterBar
         filter={filter}
         onChange={setFilter}
@@ -413,6 +461,7 @@ export default function RunResultsPage() {
             onMarkExample={canMarkExamples ? markExample : undefined}
             onToggleRead={toggleRead}
             onSetRelevance={setRelevance}
+            fresh={listed.fresh.has(paper.id)}
           />
         )}
       />

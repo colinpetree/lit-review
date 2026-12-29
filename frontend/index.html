@@ -14,6 +14,11 @@
         var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
         if (dark) document.documentElement.classList.add('dark')
       } catch (e) {}
+      // The same for the text size: applyTextSize() in src/lib/textSize.js.
+      try {
+        var size = localStorage.getItem('text-size')
+        if (size === 'large' || size === 'xlarge') document.documentElement.setAttribute('data-text-size', size)
+      } catch (e) {}
     </script>
     <title>Lit Review</title>
   </head>

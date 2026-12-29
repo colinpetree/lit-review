@@ -20,7 +20,7 @@ export default function AboutCard() {
   ]
   return (
     <Card className="flex flex-col gap-5">
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-800 [--icon-nudge:-1px]">
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-800 [--icon-nudge:-0.0625rem]">
         <Info size={18} className="shrink-0" />
         About this copy
       </h2>

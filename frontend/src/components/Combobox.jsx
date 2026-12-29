@@ -169,7 +169,7 @@ export default function Combobox({
         onBlur={() => setOpen(false)}
         className={`w-full rounded-md border border-gray-300 py-2 pr-9 text-sm ${
           // With an icon, the text sits 1px lower so it lines up with it (same height overall).
-          selected?.icon ? 'pl-9 pb-[7px] pt-[9px]' : 'pl-3'
+          selected?.icon ? 'pl-9 pb-[0.4375rem] pt-[0.5625rem]' : 'pl-3'
         } ${disabled ? 'opacity-60' : ''} ${searchable ? '' : 'pick-field cursor-pointer select-none caret-transparent'} ${subtle ? 'text-gray-600' : ''} ${
           darkPlaceholder ? (subtle ? 'placeholder:text-gray-600' : 'placeholder:text-gray-700') : ''
         }`}

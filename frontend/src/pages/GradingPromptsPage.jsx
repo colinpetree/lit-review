@@ -162,7 +162,7 @@ export default function GradingPromptsPage() {
                   </p>
                 </Card>
               </Link>
-              <MoreMenu className="absolute right-5 top-[22px]" items={menuItems(p)} />
+              <MoreMenu className="absolute right-5 top-[1.375rem]" items={menuItems(p)} />
             </div>
           )}
         />

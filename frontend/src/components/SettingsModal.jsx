@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { SETTINGS_ITEM, SETTINGS_NAV } from '../lib/navItems'
 import { Tooltip } from './ui/Tooltip'
 import useCollapsedNav from '../lib/useCollapsedNav'
+import { remToPx } from '../lib/textSize'
 import AiIntegrationsSection from './settings/AiIntegrationsSection'
 import ResearchDatabasesSection from './settings/ResearchDatabasesSection'
 import YourDataSection from './settings/YourDataSection'
@@ -23,9 +24,9 @@ const SECTIONS = {
 
 // The gap kept above a section's title when a link scrolls to it, and above the first section
 // (the pt-16 on the page, below). The gap around each divider is larger (my-24 on the <hr>).
-const SECTION_GAP = 64
+const SECTION_GAP_REM = 4
 // How far below the top edge a section's title counts as the one being read.
-const READING_LINE = SECTION_GAP + 32
+const READING_LINE_REM = SECTION_GAP_REM + 2
 
 // Settings as one long scrolling page in a large dialog over the app, so it can't be
 // mistaken for an app page. The list on the left scrolls to a section and follows the scroll.
@@ -47,7 +48,7 @@ export default function SettingsModal({ section, onClose }) {
 
   // Opens at the section asked for, with no animation.
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: sectionTop(section) - SECTION_GAP })
+    scrollRef.current?.scrollTo({ top: sectionTop(section) - remToPx(SECTION_GAP_REM) })
     dialogRef.current?.focus()
   }, [section])
 
@@ -67,16 +68,17 @@ export default function SettingsModal({ section, onClose }) {
     const box = scrollRef.current
     if (!box) return
     const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 2
+    const readingLine = remToPx(READING_LINE_REM)
     let current = SETTINGS_NAV[0].id
     for (const { id } of SETTINGS_NAV) {
-      if (sectionTop(id) - box.scrollTop <= READING_LINE) current = id
+      if (sectionTop(id) - box.scrollTop <= readingLine) current = id
     }
     setActive(atBottom ? SETTINGS_NAV[SETTINGS_NAV.length - 1].id : current)
   }, [])
 
   const goTo = (id) => {
     setActive(id)
-    scrollRef.current?.scrollTo({ top: sectionTop(id) - SECTION_GAP, behavior: 'smooth' })
+    scrollRef.current?.scrollTo({ top: sectionTop(id) - remToPx(SECTION_GAP_REM), behavior: 'smooth' })
   }
 
   // In document.body, like Modal, so the page's dialogs stay in the order they were opened (Escape).
@@ -97,7 +99,7 @@ export default function SettingsModal({ section, onClose }) {
         aria-modal="true"
         aria-label="Settings"
         tabIndex={-1}
-        className="relative flex h-full w-full max-w-6xl xl:max-w-7xl 2xl:max-w-[1600px] overflow-hidden rounded-lg bg-surface shadow-xl outline-none"
+        className="relative flex h-full w-full max-w-6xl xl:max-w-7xl 2xl:max-w-[100rem] overflow-hidden rounded-lg bg-surface shadow-xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <nav
@@ -130,7 +132,7 @@ export default function SettingsModal({ section, onClose }) {
           ))}
         </nav>
 
-        <div ref={scrollRef} onScroll={onScroll} className="relative flex-1 overflow-y-auto [container-type:size]">
+        <div ref={scrollRef} data-settings-scroll onScroll={onScroll} className="relative flex-1 overflow-y-auto [container-type:size]">
           <div className="mx-auto max-w-3xl px-10 pb-16 pt-16 xl:max-w-4xl 2xl:max-w-5xl">
             {SETTINGS_NAV.map((item, i) => {
               const Section = SECTIONS[item.id]
@@ -139,7 +141,7 @@ export default function SettingsModal({ section, onClose }) {
                 // can scroll up to the same spot as the others in a window of any height.
                 <div
                   key={item.id}
-                  style={i === SETTINGS_NAV.length - 1 ? { minHeight: `calc(100cqh - ${SECTION_GAP}px)` } : undefined}
+                  style={i === SETTINGS_NAV.length - 1 ? { minHeight: `calc(100cqh - ${SECTION_GAP_REM}rem)` } : undefined}
                 >
                   {i > 0 ? <hr className="my-24 border-t border-gray-200" /> : null}
                   <Section />

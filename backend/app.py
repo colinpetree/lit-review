@@ -2716,7 +2716,7 @@ def _serve_with_window(server, webview, port, token, state_dir, log_dir, debug=F
     holder["icon"] = icon
     shell.on_quit(icon.stop)
     _set_source_run_taskbar_identity()
-    desktop_window.create(webview, access.launch_url(port, token), shell)
+    desktop_window.create(webview, access.launch_url(port, token), shell, debug=debug)
 
     failed = []
 

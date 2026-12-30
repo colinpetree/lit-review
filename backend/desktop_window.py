@@ -59,6 +59,22 @@ EDIT_MENU_ITEMS = {
     "copyLinkLocation",
     "copyImage",
     "emoji",
+    "spellCheck",
+}
+
+# The same on macOS, the other way round: WebKit's own names for the browser items to take out.
+# Cut and the text services carry no name there, so a list of what to keep would lose them.
+MAC_BROWSER_MENU_ITEMS = {
+    "WKMenuItemIdentifierGoBack",
+    "WKMenuItemIdentifierGoForward",
+    "WKMenuItemIdentifierReload",
+    "WKMenuItemIdentifierOpenLink",
+    "WKMenuItemIdentifierOpenLinkInNewWindow",
+    "WKMenuItemIdentifierOpenImageInNewWindow",
+    "WKMenuItemIdentifierOpenFrameInNewWindow",
+    "WKMenuItemIdentifierDownloadLinkedFile",
+    "WKMenuItemIdentifierDownloadImage",
+    "WKMenuItemIdentifierInspectElement",
 }
 
 
@@ -269,8 +285,11 @@ def available():
     return webview
 
 
-def create(webview, url, shell):
-    """Make the (hidden) window and wire its events to `shell`."""
+def create(webview, url, shell, debug=False):
+    """Make the (hidden) window and wire its events to `shell`. The right-click menu is set up here
+    (see `_windows_menu` and `_mac_menu`); with `debug` it is left whole, for Inspect."""
+    if sys.platform == "darwin" and not debug:
+        _mac_menu()
     window = webview.create_window(
         TITLE,
         url,
@@ -279,8 +298,11 @@ def create(webview, url, shell):
         min_size=MIN_SIZE,
         hidden=True,
         background_color=BACKGROUND,
+        text_select=True,  # pywebview otherwise makes all the page's text impossible to highlight
     )
     shell.attach(window)
+    if sys.platform == "win32" and not debug:
+        window.events.before_show += lambda: _windows_menu(window)
     window.events.shown += shell.on_shown
     window.events.loaded += shell.on_loaded
     window.events.minimized += shell.on_minimized
@@ -322,11 +344,9 @@ def run(webview, shell, storage_path, debug=False, after_shown=None, icon=None):
 
 
 def _windows_setup(shell):
-    """The two things on Windows that need WinForms and WebView2 themselves (both public .NET
-    API, reached through `window.native`, which pywebview documents as the native window):
-    the close reason, and an editing-only right-click menu. Each is optional: without the first
-    the close button still hides (pywebview's own event does it); without the second there is
-    no right-click menu, and the keyboard still copies and pastes."""
+    """Watch why the window closes, which needs WinForms itself (public .NET API, reached through
+    `window.native`, which pywebview documents as the native window). Optional: without it the
+    close button still hides (pywebview's own event does it)."""
     form = getattr(shell.window, "native", None)
     if form is None:
         return
@@ -347,47 +367,53 @@ def _windows_setup(shell):
     except Exception:  # noqa: BLE001
         log.warning("Could not watch why the window closes; signing out may ask to close Lit Review", exc_info=True)
 
-    def editing_menu():
-        if not shell.loaded.wait(LOAD_WATCHDOG_SECONDS):
-            return
+
+def _windows_menu(window):
+    """Turn on the right-click menu, with editing items only. pywebview turns it off when WebView2 is
+    ready and asks for the page in the same step, and WebView2 applies this setting only to pages
+    asked for after it changes. The app's page never navigates again, so this must happen in that
+    same step: a handler added after pywebview's own, while the window is being made
+    (`before_show`, on the window's thread). Set after the page has loaded, it does nothing.
+    Optional: without it there is no menu, and the keyboard still copies and pastes."""
+
+    def ready(sender, args):
         try:
-            _invoke(form, lambda: _limit_context_menu(form))
+            if args.IsSuccess:
+                _limit_context_menu(sender.CoreWebView2)
         except Exception:  # noqa: BLE001
             log.warning("Could not set up the right-click menu", exc_info=True)
 
-    threading.Thread(target=editing_menu, name="app-window-menu", daemon=True).start()
+    try:
+        window.native.webview.CoreWebView2InitializationCompleted += ready
+        _KEEP_ALIVE.append(ready)
+    except Exception:  # noqa: BLE001
+        log.warning("Could not set up the right-click menu", exc_info=True)
 
 
-def _invoke(form, function):
-    """Run `function` on the window's own thread (WinForms and WebView2 objects belong to it)."""
-    from System import Action
-
-    form.Invoke(Action(function))
-
-
-def _limit_context_menu(form):
+def _limit_context_menu(core):
     from Microsoft.Web.WebView2.Core import CoreWebView2ContextMenuItemKind
-    from Microsoft.Web.WebView2.WinForms import WebView2
 
-    control = next((c for c in form.Controls if isinstance(c, WebView2)), None)
-    core = control.CoreWebView2 if control is not None else None
-    if core is None:
-        log.warning("No WebView2 control in the window; the right-click menu stays off")
-        return
+    separator = CoreWebView2ContextMenuItemKind.Separator
 
     def requested(sender, args):
-        items = args.MenuItems
-        for index in range(items.Count - 1, -1, -1):
-            item = items[index]
-            if item.Kind != CoreWebView2ContextMenuItemKind.Separator and item.Name not in EDIT_MENU_ITEMS:
-                items.RemoveAt(index)
-        _tidy_separators(items, CoreWebView2ContextMenuItemKind.Separator)
-        if items.Count == 0:
-            args.Handled = True  # nothing to offer here (not in a text box or on a link): no menu
+        try:
+            _keep_edit_items(args.MenuItems, separator)
+            if args.MenuItems.Count == 0:
+                args.Handled = True  # nothing to offer here (not in a text box or on a link): no menu
+        except Exception:  # noqa: BLE001
+            log.warning("Could not limit the right-click menu", exc_info=True)
 
     core.ContextMenuRequested += requested
     core.Settings.AreDefaultContextMenusEnabled = True
     _KEEP_ALIVE.append(requested)
+
+
+def _keep_edit_items(items, separator):
+    for index in range(items.Count - 1, -1, -1):
+        item = items[index]
+        if item.Kind != separator and item.Name not in EDIT_MENU_ITEMS:
+            items.RemoveAt(index)
+    _tidy_separators(items, separator)
 
 
 def _tidy_separators(items, separator):
@@ -402,3 +428,36 @@ def _tidy_separators(items, separator):
             index = max(0, index - 1)
         else:
             index += 1
+
+
+def _mac_menu():
+    """Keep the right-click menu on macOS, without its browser items. pywebview empties it (its
+    `willOpenMenu_withEvent_`, outside debug mode), so that method is replaced on its web view class
+    before a window is made. Optional: without it there is no menu, as pywebview has it."""
+    try:
+        from webview.platforms.cocoa import BrowserView
+
+        def willOpenMenu_withEvent_(self, menu, event):  # noqa: N802 - the AppKit name
+            try:
+                _remove_browser_items(menu)
+            except Exception:  # noqa: BLE001 - never raise into AppKit
+                log.warning("Could not limit the right-click menu", exc_info=True)
+
+        BrowserView.WebKitHost.willOpenMenu_withEvent_ = willOpenMenu_withEvent_
+    except Exception:  # noqa: BLE001
+        log.warning("Could not set up the right-click menu", exc_info=True)
+
+
+def _remove_browser_items(menu):
+    """Take the browser items out of an NSMenu, and any separator left first, last or doubled."""
+    for item in list(menu.itemArray()):
+        if item.identifier() in MAC_BROWSER_MENU_ITEMS:
+            menu.removeItem_(item)
+    previous = None  # the last item kept
+    for item in list(menu.itemArray()):
+        if item.isSeparatorItem() and (previous is None or previous.isSeparatorItem()):
+            menu.removeItem_(item)
+        else:
+            previous = item
+    if previous is not None and previous.isSeparatorItem():
+        menu.removeItem_(previous)

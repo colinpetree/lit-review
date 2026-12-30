@@ -214,18 +214,19 @@ class TestAvailable:
 
 
 class TestWiring:
-    def test_create_starts_hidden_and_connects_every_event(self):
+    def test_create_starts_hidden_and_connects_every_event(self, monkeypatch):
         class Event(list):
             def __iadd__(self, handler):
                 self.append(handler)
                 return self
 
         made = {}
+        monkeypatch.setattr(desktop_window.sys, "platform", "win32")
 
         def create_window(title, url, **options):
             made.update(title=title, url=url, **options)
             return types.SimpleNamespace(
-                events=types.SimpleNamespace(**{name: Event() for name in ("shown", "loaded", "minimized", "restored", "closing")})
+                events=types.SimpleNamespace(**{name: Event() for name in ("before_show", "shown", "loaded", "minimized", "restored", "closing")})
             )
 
         shell = DesktopShell(lambda: None)
@@ -234,6 +235,12 @@ class TestWiring:
         assert shell.window is window
         assert window.events.closing == [shell.on_closing] and window.events.loaded == [shell.on_loaded]
         assert window.events.shown == [shell.on_shown]
+        assert made["text_select"] is True  # pywebview turns highlighting off unless asked
+        assert len(window.events.before_show) == 1  # the right-click menu, set up before the page is asked for
+        window = desktop_window.create(
+            types.SimpleNamespace(create_window=create_window), "http://localhost:8100/", shell, debug=True
+        )
+        assert window.events.before_show == []  # developer tools: the whole menu stays
 
     def test_run_keeps_storage_turns_on_downloads_and_opens_links_outside(self, tmp_path):
         seen = {}
@@ -262,6 +269,133 @@ class TestWiring:
         items = Items(types.SimpleNamespace(Kind="sep" if name == "-" else "cmd", Name=name) for name in names)
         desktop_window._tidy_separators(items, "sep")
         assert [item.Name for item in items] == kept
+
+
+class Hook(list):
+    """A .NET event."""
+
+    def __iadd__(self, handler):
+        self.append(handler)
+        return self
+
+
+class NetItems(list):
+    Count = property(len)
+
+    def RemoveAt(self, index):  # noqa: N802 - the .NET name
+        del self[index]
+
+
+class TestWindowsMenu:
+    """The names are the ones WebView2 really gave (seen on Windows 10)."""
+
+    @pytest.fixture
+    def core(self, monkeypatch):
+        kinds = types.SimpleNamespace(CoreWebView2ContextMenuItemKind=types.SimpleNamespace(Separator="sep"))
+        monkeypatch.setitem(sys.modules, "Microsoft.Web.WebView2.Core", kinds)
+        monkeypatch.setattr(desktop_window, "_KEEP_ALIVE", [])
+        return types.SimpleNamespace(
+            ContextMenuRequested=Hook(), Settings=types.SimpleNamespace(AreDefaultContextMenusEnabled=False)
+        )
+
+    @staticmethod
+    def window():
+        control = types.SimpleNamespace(CoreWebView2InitializationCompleted=Hook())
+        return types.SimpleNamespace(native=types.SimpleNamespace(webview=control)), control
+
+    def test_it_is_turned_on_as_soon_as_webview2_is_ready(self, core):
+        window, control = self.window()
+        desktop_window._windows_menu(window)
+        assert core.Settings.AreDefaultContextMenusEnabled is False
+        (ready,) = control.CoreWebView2InitializationCompleted
+        ready(types.SimpleNamespace(CoreWebView2=core), types.SimpleNamespace(IsSuccess=True))
+        assert core.Settings.AreDefaultContextMenusEnabled is True
+        assert len(core.ContextMenuRequested) == 1
+
+    def test_a_webview2_that_did_not_start_is_left_alone(self, core):
+        window, control = self.window()
+        desktop_window._windows_menu(window)
+        control.CoreWebView2InitializationCompleted[0](
+            types.SimpleNamespace(CoreWebView2=None), types.SimpleNamespace(IsSuccess=False)
+        )
+        assert core.Settings.AreDefaultContextMenusEnabled is False
+
+    def test_a_failure_is_logged_not_raised(self, core, caplog):
+        desktop_window._windows_menu(types.SimpleNamespace(native=None))
+        window, control = self.window()
+        desktop_window._windows_menu(window)
+        control.CoreWebView2InitializationCompleted[0](
+            types.SimpleNamespace(CoreWebView2=None), types.SimpleNamespace(IsSuccess=True)
+        )
+        assert caplog.text.count("Could not set up the right-click menu") == 2
+
+    @pytest.mark.parametrize(
+        "names, kept",
+        [
+            (["copy", "copyLinkToHighlight", "-", "print"], ["copy"]),
+            (["openLinkInNewWindow", "-", "saveLinkAs", "copyLinkLocation"], ["copyLinkLocation"]),
+            (["back", "forward", "reload", "-", "saveAs", "print"], []),
+            (["spellCheck", "-", "cut", "copy", "paste", "-", "inspectElement"], ["spellCheck", "-", "cut", "copy", "paste"]),
+        ],
+    )
+    def test_only_editing_items_are_offered(self, core, names, kept):
+        desktop_window._limit_context_menu(core)
+        items = NetItems(types.SimpleNamespace(Kind="sep" if name == "-" else "cmd", Name=name) for name in names)
+        args = types.SimpleNamespace(MenuItems=items, Handled=False)
+        core.ContextMenuRequested[0](core, args)
+        assert [item.Name for item in items] == kept
+        assert args.Handled is (kept == [])  # an empty menu is not drawn
+
+
+class FakeMacMenu:
+    def __init__(self, names):
+        self.items = [
+            types.SimpleNamespace(identifier=lambda n=name: n, isSeparatorItem=lambda n=name: n == "-") for name in names
+        ]
+
+    def itemArray(self):  # noqa: N802 - the AppKit name
+        return tuple(self.items)
+
+    def removeItem_(self, item):  # noqa: N802
+        self.items.remove(item)
+
+    def names(self):
+        return [item.identifier() for item in self.items]
+
+
+class TestMacMenu:
+    @pytest.mark.parametrize(
+        "names, kept",
+        [
+            (["WKMenuItemIdentifierReload"], []),
+            (
+                ["WKMenuItemIdentifierOpenLink", "-", "WKMenuItemIdentifierCopyLink", "-", "WKMenuItemIdentifierInspectElement"],
+                ["WKMenuItemIdentifierCopyLink"],
+            ),
+            # None is an item WebKit gives no name, such as Cut: always kept.
+            ([None, "-", "WKMenuItemIdentifierReload", "-", "WKMenuItemIdentifierPaste"], [None, "-", "WKMenuItemIdentifierPaste"]),
+        ],
+    )
+    def test_only_browser_items_are_taken_out(self, names, kept):
+        menu = FakeMacMenu(names)
+        desktop_window._remove_browser_items(menu)
+        assert menu.names() == kept
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="needs AppKit and pywebview's Mac classes")
+    def test_it_replaces_the_method_that_empties_the_menu(self):
+        """On the real classes, so a pywebview that no longer has this method or class shows up here."""
+        from AppKit import NSMenu, NSMenuItem
+        from webview.platforms.cocoa import BrowserView
+
+        assert "willOpenMenu_withEvent_" in vars(BrowserView.WebKitHost)
+        desktop_window._mac_menu()
+        menu = NSMenu.alloc().init()
+        for name in ("WKMenuItemIdentifierCopy", "WKMenuItemIdentifierReload"):
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(name, None, "")
+            item.setIdentifier_(name)
+            menu.addItem_(item)
+        BrowserView.WebKitHost.willOpenMenu_withEvent_.callable(None, menu, None)
+        assert [item.identifier() for item in menu.itemArray()] == ["WKMenuItemIdentifierCopy"]
 
 
 class TestWhenTheWindowIsUsed:

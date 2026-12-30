@@ -122,14 +122,26 @@ export function DataTable({ columns, className, children }) {
   )
 }
 
+// How far (px) the pointer moves between press and release before a click counts as a drag.
+const DRAG_PX = 4
+
 // One row. Clicking anywhere on it opens `to`, except on a link or button inside it (the
-// name link handles itself, and the menu must not navigate).
+// name link handles itself, and the menu must not navigate) or when the click is the end of a drag
+// that highlighted text. Highlighted text alone is not enough to tell: a click on text that was already
+// highlighted still finds it so, since the browser clears it only after the click.
 export function ListRow({ to, children }) {
   const navigate = useNavigate()
+  const pressedAt = useRef(null)
   return (
     <tr
+      onMouseDown={(e) => {
+        pressedAt.current = { x: e.clientX, y: e.clientY }
+      }}
       onClick={(e) => {
         if (e.target.closest('a, button')) return
+        const from = pressedAt.current
+        const dragged = from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= DRAG_PX
+        if (dragged && window.getSelection()?.isCollapsed === false) return
         navigate(to)
       }}
       className="group cursor-pointer"

@@ -49,8 +49,12 @@ gitignored.
   in a `FormClosing` handler on `window.native` (the WinForms Form), which sees `CloseReason`: only `UserClosing` hides;
   sign-out, shutdown and Task Manager are allowed, or Windows would say the app is preventing shutdown (WinForms keeps
   the old reason after a cancelled close, so a later Task Manager close only hides and Task Manager ends the process
-  itself). The right-click menu is on but limited to editing items (`ContextMenuRequested`); developer tools and
-  browser keys stay off. **Fallbacks:** `desktop_window.available()` (called before anything is shown) refuses any
+  itself). Text can be highlighted (`text_select=True`; pywebview's default blocks it). The right-click menu is on but
+  limited to editing items; developer tools and browser keys stay off. On Windows (`_windows_menu`) it must be turned on
+  in WebView2's initialization event, hooked from `before_show`: WebView2 applies the setting only to later navigations
+  and the page never navigates again, so turning it on after the load silently does nothing. On macOS pywebview empties
+  the menu, so `_mac_menu` replaces that method on its private `BrowserView.WebKitHost` class (a Mac-only test checks it
+  is still there). `--debug-window` leaves the whole menu. **Fallbacks:** `desktop_window.available()` (called before anything is shown) refuses any
   renderer but `edgechromium`/`wkwebview` (without WebView2 pywebview silently uses Internet Explorer), and a load
   watchdog opens the browser if the page has not loaded 20 s after the window exists; either way the app keeps
   working from the tray and `GET /api/about` reports `"shell": "browser"`. Page storage persists

@@ -152,13 +152,15 @@ Every copy older than the floor then treats the update as required: it downloads
   Windows 10: the window opens signed in, X hides it and the process keeps running, the first-hide notice is saved
   once, a second launch and `/api/window/show` bring it back in front, a minimized window is restored, a sign-out
   query is answered "OK to end the session" and the window still hides after that sign-out is cancelled, the tray's
-  Quit ends `main()` cleanly, and the right-click menu is on with developer tools and browser keys off): still to
+  Quit ends `main()` cleanly, text can be highlighted, and right-click offers Copy, Paste and Copy link without the
+  browser items, with a real copy and paste into an API key box): still to
   see the frozen build do the same; Export (CSV, RIS, BibTeX) and Download backup show a Save dialog and write a
   correct file; Restore's file picker; right-click Copy and Paste in a text box; a paper link opens in the default
   browser; a real sign-out and shutdown with Lit Review running show no "preventing shutdown"; Install and restart
   from the window, then the welcome in the new window; an update swap is not blocked by WebView2's helper processes.
   **macOS** (nothing run on a Mac yet): the window opens and Cmd+W hides it; Dock click and the Dock menu bring it
-  back; Cmd+C/V/X/A work in text boxes (pywebview's Edit menu); **Cmd+Q from inside the window asks first while a job
+  back; Cmd+C/V/X/A work in text boxes (pywebview's Edit menu); text can be highlighted, and right-click offers Copy,
+  Paste and Copy Link without Reload or Open Link; **Cmd+Q from inside the window asks first while a job
   runs** (pywebview's own key handler maps Cmd+Q to a stop with no question if the menu does not get it first; if
   that happens, give the app menu's Quit its own key equivalent); log out while running; the menu-bar icon; Export and
   backup through the save panel (blob downloads in WKWebView); an update install.

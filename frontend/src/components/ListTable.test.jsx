@@ -46,6 +46,20 @@ describe('list table rows', () => {
     expect(screen.getByText('Dataset page')).toBeTruthy()
   })
 
+  it('dragging to highlight text in a row does not open it, and a click on that text then does', () => {
+    renderTable(vi.fn())
+    const cell = screen.getByText('Graphene thermal transport')
+    window.getSelection().selectAllChildren(cell)
+    fireEvent.mouseDown(cell, { clientX: 10, clientY: 10 })
+    fireEvent.click(cell, { clientX: 90, clientY: 10 })
+    expect(screen.queryByText('Dataset page')).toBeNull()
+
+    // Still highlighted when the click arrives: the browser clears it afterwards.
+    fireEvent.mouseDown(cell, { clientX: 50, clientY: 10 })
+    fireEvent.click(cell, { clientX: 51, clientY: 10 })
+    expect(screen.getByText('Dataset page')).toBeTruthy()
+  })
+
   it('the row menu, and anything opened from it, never opens the row', () => {
     const onMenu = vi.fn()
     renderTable(onMenu)

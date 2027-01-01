@@ -13,12 +13,12 @@ anthropic==2.8.0
 # these three (.github/workflows/dependency-audit.yml).
 cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
 cryptography==50.0.0; sys_platform != "darwin" or platform_machine != "x86_64"
-platformdirs==4.14.9
-filelock==4.3.2
+platformdirs==4.16.0
+filelock==4.7.0
 openai==3.51.0
 google-genai==3.3.0
 # Reads the grades out of a reply that is still arriving (llm.py). Both SDKs above need it too.
-jiter==0.17.0
+jiter==0.21.0
 pystray==0.19.5
 pillow==13.0.0
 # The app window (desktop_window.py). On Windows it drives WebView2 through .NET (pythonnet); on
